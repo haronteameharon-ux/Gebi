@@ -78,7 +78,7 @@ jobs:
           )
           subprocess.run([
               str(sdk_manager), '--install',
-              'platform-tools', 'platforms;android-37', 'build-tools;37.0.0',
+              'platform-tools', 'platforms;android-37.0', 'build-tools;37.0.0',
               'ndk;27.1.12297006', 'cmake;3.22.1', 'cmake;3.30.5',
           ], check=True)
           PY
