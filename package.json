@@ -1,0 +1,42 @@
+{
+  "name": "gebi",
+  "version": "0.1.0",
+  "private": true,
+  "main": "index.js",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "start": "expo start",
+    "dev": "node scripts/dev.cjs",
+    "android": "expo run:android",
+    "ios": "expo run:ios",
+    "test": "node --test tests/*.test.cjs",
+    "server": "node --env-file-if-exists=server/.env server/index.cjs",
+    "doctor": "npx expo-doctor",
+    "build:web": "expo export --platform web",
+    "verify:release": "node --env-file-if-exists=.env scripts/check-release.cjs",
+    "eas-build-post-install": "node scripts/check-eas-profile.cjs"
+  },
+  "overrides": {
+    "@expo/fingerprint": {
+      "minimatch": "11.0.7"
+    }
+  },
+  "dependencies": {
+    "@expo/vector-icons": "^15.1.1",
+    "expo": "~58.1.0",
+    "expo-constants": "~58.0.16",
+    "expo-dev-client": "~58.0.22",
+    "expo-font": "~58.0.12",
+    "expo-notifications": "~58.1.10",
+    "expo-secure-store": "~58.0.3",
+    "expo-speech": "~58.0.4",
+    "expo-system-ui": "~58.0.7",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "react-native": "0.88.1",
+    "react-native-safe-area-context": "~5.11.1",
+    "react-native-web": "~0.21.0"
+  }
+}
