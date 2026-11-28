@@ -43,7 +43,7 @@ Only a deliberately configured test build exposes **Explore demo**. Set `EXPO_PU
 
 The Node/SQLite backend stores users, sessions, preferences, linked recipient mappings, payment records, event sequences, push registrations, and durable notification work. It accepts normalized events only from a trusted provider adapter after that adapter verifies the original provider event, settlement, amount, currency, and recipient.
 
-See [Integration contract](docs/INTEGRATION.md) for exact routes and provider boundaries, [Security and reliability decisions](docs/SECURITY.md) for controls and research, and [Deployment](deploy/README.md) for the HTTPS/container template.
+See [Integration contract](docs/INTEGRATION.md) for exact routes and provider boundaries, [Security and reliability decisions](docs/SECURITY.md) for controls and research, [Operational monitoring](docs/OPERATIONS.md) for private readiness checks and privacy-safe security logs, and [Deployment](deploy/README.md) for the HTTPS/container template.
 
 The SQLite deployment is a **single service instance** with persistent storage. Encrypted disks/backups, operational monitoring, provider agreements, reconciliation, and private management access must be configured before customer use. The deployment template has not been exercised on a live host.
 
@@ -63,7 +63,7 @@ The web export is written to `dist/`; serve it over HTTP. GitHub Actions checks 
 
 ### Android
 
-The **Gebi Android preview** workflow is configured to generate a standalone APK containing its JavaScript bundle. After a successful run, download **Gebi-android-preview** from the run's artifacts. This uses the separate `com.gebi.app.preview` identity and the public debug signing key for device testing, not store release.
+A standalone Android APK has been built and verified in [this successful workflow run](https://github.com/haronteameharon-ux/Gebi/actions/runs/46148498459). Download **Gebi-android-preview** from the run's artifacts; it contains the APK, checksum, and build information. See [Build status](docs/BUILD_STATUS.md) for the exact source commit and validation. This uses the separate `com.gebi.app.preview` identity and the public debug signing key for device testing, not store release.
 
 Service mode is the default. Optional repository variables `GEBI_API_URL` and `GEBI_EAS_PROJECT_ID` supply public service configuration. If absent, the app shows setup required. The manual workflow has an explicit sample-data input for UI testing. SMS access stays disabled.
 
@@ -93,6 +93,7 @@ The outbox tracks provider acceptance, not proof that a person heard a notificat
 | `src/domain.cjs` | Money, validation, payment identity, and Ethiopia-time summaries |
 | `server/index.cjs`, `server/security.cjs` | HTTP API, data access, and security boundaries |
 | `server/push-outbox.cjs` | Durable push retries, tickets, receipts, and cleanup |
+| `server/observability.cjs` | Private delivery-readiness checks and privacy-safe security events |
 | `native/android/`, `plugins/` | Opt-in Android SMS implementation |
 | `tests/`, `.github/workflows/` | Automated validation and build automation |
 | `deploy/`, `docs/` | Deployment templates, contracts, and release evidence |
