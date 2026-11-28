@@ -1,0 +1,199 @@
+name: Gebi Android preview
+
+on:
+  workflow_dispatch:
+    inputs:
+      test_samples:
+        description: 'Enable clearly labelled sample data for a UI test build only'
+        type: boolean
+        required: false
+        default: false
+  push:
+    branches:
+      - codex/gebi-mobile-foundation
+    paths-ignore:
+      - '**/*.md'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gebi-android-preview-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    name: Build a standalone Android test APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CI: '1'
+      EXPO_NO_TELEMETRY: '1'
+      EXPO_NO_DOTENV: '1'
+      GEBI_ENABLE_SMS: '0'
+      EXPO_PUBLIC_ENABLE_DEMO: ${{ inputs.test_samples == true && '1' || '0' }}
+      EXPO_PUBLIC_API_URL: ${{ vars.GEBI_API_URL }}
+      EXPO_PUBLIC_EAS_PROJECT_ID: ${{ vars.GEBI_EAS_PROJECT_ID }}
+      CMAKE_BUILD_PARALLEL_LEVEL: '2'
+    steps:
+      - name: Check out the requested revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Set up the native template's JDK
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+          cache-dependency-path: package-lock.json
+
+      - name: Install the locked dependencies and test
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+          npx --no-install expo install --check
+
+      - name: Generate Android source with SMS disabled
+        run: npx --no-install expo prebuild --platform android --no-install
+
+      - name: Install the Android SDK packages required by Expo 58.1
+        run: |
+          python3 - <<'PY'
+          import os
+          import subprocess
+          from pathlib import Path
+
+          sdk_manager = Path(os.environ['ANDROID_HOME']) / 'cmdline-tools/latest/bin/sdkmanager'
+          if not sdk_manager.is_file():
+              raise SystemExit('The hosted runner Android SDK command-line tools are missing')
+          subprocess.run(
+              [str(sdk_manager), '--licenses'], input='y\n' * 100,
+              text=True, stdout=subprocess.DEVNULL, check=True,
+          )
+          subprocess.run([
+              str(sdk_manager), '--install',
+              'platform-tools', 'platforms;android-37', 'build-tools;37.0.0',
+              'ndk;27.1.12297006', 'cmake;3.22.1', 'cmake;3.30.5',
+          ], check=True)
+          PY
+
+      - name: Use a separate preview identity and the public Android debug key
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          import xml.etree.ElementTree as ET
+
+          gradle_path = Path('android/app/build.gradle')
+          gradle = gradle_path.read_text()
+          release = re.search(r'\brelease\s*\{([^}]+)', gradle)
+          if not release or 'signingConfig signingConfigs.debug' not in release.group(1):
+              raise SystemExit('Preview build must use the generated public debug signing configuration')
+          if not Path('android/app/debug.keystore').is_file():
+              raise SystemExit('The generated Android debug keystore is missing')
+          old_id = "applicationId 'com.gebi.app'"
+          if gradle.count(old_id) != 1:
+              raise SystemExit('Unexpected native application ID; inspect the generated template')
+          gradle_path.write_text(gradle.replace(old_id, "applicationId 'com.gebi.app.preview'"))
+
+          strings_path = Path('android/app/src/main/res/values/strings.xml')
+          strings = ET.parse(strings_path)
+          app_name = strings.getroot().find("string[@name='app_name']")
+          if app_name is None:
+              raise SystemExit('Generated Android app name is missing')
+          app_name.text = 'Gebi Preview'
+          strings.write(strings_path, encoding='utf-8', xml_declaration=True)
+          PY
+
+      - name: Bundle JavaScript and build the ARM test APK
+        working-directory: android
+        env:
+          NODE_ENV: production
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleRelease --no-daemon --stacktrace --max-workers=2 \
+            -PreactNativeArchitectures=arm64-v8a,armeabi-v7a \
+            -Pandroid.enableMinifyInReleaseBuilds=false \
+            -Pandroid.enableShrinkResourcesInReleaseBuilds=false \
+            -Dorg.gradle.jvmargs='-Xmx3g -XX:MaxMetaspaceSize=768m'
+
+      - name: Verify the APK contains the app and excludes SMS permissions
+        run: |
+          python3 - <<'PY'
+          import os
+          import shutil
+          import subprocess
+          import zipfile
+          from pathlib import Path
+
+          source = Path('android/app/build/outputs/apk/release/app-release.apk')
+          if not source.is_file():
+              raise SystemExit('Gradle did not produce the expected release APK')
+          with zipfile.ZipFile(source) as apk:
+              if not any(name.startswith('assets/') and name.endswith('.bundle') for name in apk.namelist()):
+                  raise SystemExit('The APK has no embedded JavaScript bundle and would need a development server')
+          build_tools = Path(os.environ['ANDROID_HOME']) / 'build-tools/37.0.0'
+          subprocess.run([str(build_tools / 'apksigner'), 'verify', '--verbose', str(source)], check=True)
+          permissions = subprocess.check_output([str(build_tools / 'aapt'), 'dump', 'permissions', str(source)], text=True)
+          if 'android.permission.READ_SMS' in permissions or 'android.permission.RECEIVE_SMS' in permissions:
+              raise SystemExit('The default preview must not request SMS access')
+          badging = subprocess.check_output([str(build_tools / 'aapt'), 'dump', 'badging', str(source)], text=True)
+          if "package: name='com.gebi.app.preview'" not in badging:
+              raise SystemExit('The APK must have its separate preview application ID')
+          destination = Path('artifacts')
+          destination.mkdir(exist_ok=True)
+          shutil.copyfile(source, destination / 'Gebi-android-preview.apk')
+          (destination / 'BUILD-INFO.txt').write_text(
+              'Gebi Android preview\n'
+              'Test-only APK signed with the public Android debug key; not a store release.\n'
+              'Includes the JavaScript bundle. No Metro server, Expo account, or EAS credentials are needed.\n'
+              'Service mode is the default. Missing provider configuration is shown as setup required.\n'
+              'Sample mode is ' + ('enabled for this explicit UI test build' if os.environ.get('EXPO_PUBLIC_ENABLE_DEMO') == '1' else 'disabled') + '.\n'
+              'Android SMS is disabled. Supports arm64-v8a and armeabi-v7a devices, Android API 24+.\n'
+              'Commit: ' + os.environ['GITHUB_SHA'] + '\n\n' + badging + '\n' + permissions
+          )
+          PY
+          sha256sum artifacts/Gebi-android-preview.apk > artifacts/SHA256SUMS.txt
+
+      - name: Upload the installable test APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: Gebi-android-preview
+          path: artifacts/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+      - name: Explain the preview artifact
+        run: |
+          cat >> "$GITHUB_STEP_SUMMARY" <<'EOF'
+          ## Gebi Android preview
+
+          Download **Gebi-android-preview** from this run's artifacts and extract **Gebi-android-preview.apk**.
+          Install it on an ARM Android phone running Android 7.0 or newer.
+          The APK contains its own JavaScript bundle and does not need a development server or Expo account.
+
+          This is a test build signed with the public Android debug key, with a separate **Gebi Preview** app identity.
+          Service mode is the default. Configure the public repository variables `GEBI_API_URL` and
+          `GEBI_EAS_PROJECT_ID` for a provisioned service; otherwise the app shows that setup is required.
+          The manual workflow's sample-data input is only for a deliberately requested UI test build.
+          SMS access is disabled. This workflow does not publish to an app store.
+          EOF
+
+      - name: Compile the opt-in SMS integration without distributing it
+        env:
+          GEBI_ENABLE_SMS: '1'
+          NODE_ENV: production
+        run: |
+          npx --no-install expo prebuild --platform android --clean --no-install
+          cd android
+          chmod +x gradlew
+          ./gradlew :app:compileReleaseKotlin --no-daemon --stacktrace --max-workers=2 \
+            -PreactNativeArchitectures=arm64-v8a \
+            -Dorg.gradle.jvmargs='-Xmx3g -XX:MaxMetaspaceSize=768m'

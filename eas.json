@@ -1,0 +1,24 @@
+{
+  "cli": { "appVersionSource": "local" },
+  "build": {
+    "development": {
+      "developmentClient": true,
+      "distribution": "internal",
+      "env": { "EXPO_PUBLIC_ENABLE_DEMO": "0", "GEBI_ENABLE_SMS": "0" }
+    },
+    "preview": {
+      "distribution": "internal",
+      "android": { "buildType": "apk" },
+      "env": { "EXPO_PUBLIC_ENABLE_DEMO": "0", "GEBI_ENABLE_SMS": "0" }
+    },
+    "test": {
+      "extends": "preview",
+      "env": { "EXPO_PUBLIC_ENABLE_DEMO": "1", "GEBI_ENABLE_SMS": "0" }
+    },
+    "production": {
+      "autoIncrement": true,
+      "env": { "EXPO_PUBLIC_ENABLE_DEMO": "0", "GEBI_ENABLE_SMS": "0" }
+    }
+  },
+  "submit": { "production": {} }
+}

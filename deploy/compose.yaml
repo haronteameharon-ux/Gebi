@@ -1,0 +1,63 @@
+services:
+  api:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    restart: unless-stopped
+    env_file:
+      - ../server/.env
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: '8787'
+      DB_PATH: /data/gebi.sqlite
+      PUBLIC_API_ORIGIN: https://${GEBI_DOMAIN:?Set GEBI_DOMAIN in deploy/.env}
+      TRUSTED_PROXY_IPS: ${GEBI_PROXY_IP:-172.30.8.2}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    volumes:
+      - gebi-data:/data
+    networks:
+      - service
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:8787/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  edge:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      GEBI_DOMAIN: ${GEBI_DOMAIN:?Set GEBI_DOMAIN in deploy/.env}
+    ports:
+      - '80:80'
+      - '443:443'
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks:
+      service:
+        ipv4_address: ${GEBI_PROXY_IP:-172.30.8.2}
+
+networks:
+  service:
+    ipam:
+      config:
+        - subnet: ${GEBI_PRIVATE_SUBNET:-172.30.8.0/24}
+
+volumes:
+  gebi-data:
+  caddy-data:
+  caddy-config:
