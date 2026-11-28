@@ -10,6 +10,7 @@ const { DatabaseSync } = require('node:sqlite');
 const { BANKS, phoneNumber, validAmount } = require('../src/domain.cjs');
 const { loadConfig, requestIdentity, applySecurityHeaders } = require('./security.cjs');
 const { createPushOutbox } = require('./push-outbox.cjs');
+const { auditEvent, eventFor, readiness } = require('./observability.cjs');
 
 const BODY_LIMIT = 65_536;
 const OTP_LIFETIME = 5 * 60_000;
@@ -484,13 +485,16 @@ function createGebiServer({ env = process.env, fetchImpl = globalThis.fetch, clo
       response.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
     }
     applySecurityHeaders(response, config.production);
+    let auditPath = '';
     const reply = (status, value) => {
+      if (config.production) auditEvent(eventFor(request.method, auditPath, status), status, console.info, clock);
       response.writeHead(status);
       response.end(JSON.stringify(value));
     };
     try {
       const url = new URL(request.url, 'http://localhost');
       const pathname = url.pathname;
+      auditPath = pathname;
       const method = request.method;
       const isLiveness = pathname === '/health' && method === 'GET';
       const identity = isLiveness ? { ip: request.socket.remoteAddress, secure: false } : requestIdentity(request, config);
@@ -506,6 +510,14 @@ function createGebiServer({ env = process.env, fetchImpl = globalThis.fetch, clo
           ok: true, otpConfigured: otpConfigured(),
           webhookConfigured: configured('PAYMENT_WEBHOOK_SECRET'),
         });
+      }
+      if (pathname === '/v1/operator/readiness' && method === 'GET') {
+        requireConfigured('OPERATOR_TOKEN');
+        if (!equal(request.headers.authorization, 'Bearer ' + config.OPERATOR_TOKEN)) {
+          throw problem(401, 'Operator authorization required');
+        }
+        const result = readiness(db, config, clock());
+        return reply(result.ok ? 200 : 503, result);
       }
       const { data, raw } = ['POST', 'PATCH'].includes(method)
         ? await readBody(request) : { data: {}, raw: Buffer.alloc(0) };
