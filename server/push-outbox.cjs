@@ -15,12 +15,16 @@ function createPushOutbox({ db, config, fetchImpl, clock, transaction }) {
   const all = (sql, ...args) => db.prepare(sql).all(...args);
   const run = (sql, ...args) => db.prepare(sql).run(...args);
   db.exec([
-    'CREATE TABLE IF NOT EXISTS notification_outbox(id TEXT PRIMARY KEY, user TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, payment TEXT NOT NULL REFERENCES payments(id) ON DELETE CASCADE, session TEXT NOT NULL REFERENCES sessions(digest) ON DELETE CASCADE, token TEXT, state TEXT NOT NULL DEFAULT \'queued\', attempts INTEGER NOT NULL DEFAULT 0, receipt_attempts INTEGER NOT NULL DEFAULT 0, ticket_id TEXT, created INTEGER NOT NULL, next_attempt INTEGER NOT NULL, submitted_at INTEGER, accepted_at INTEGER, locked_until INTEGER NOT NULL DEFAULT 0, last_error TEXT, UNIQUE(payment,token));',
+    'CREATE TABLE IF NOT EXISTS notification_outbox(id TEXT PRIMARY KEY, user TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, payment TEXT NOT NULL REFERENCES payments(id) ON DELETE CASCADE, session TEXT NOT NULL REFERENCES sessions(digest) ON DELETE CASCADE, token TEXT, state TEXT NOT NULL DEFAULT \'queued\', attempts INTEGER NOT NULL DEFAULT 0, receipt_attempts INTEGER NOT NULL DEFAULT 0, ticket_id TEXT, created INTEGER NOT NULL, next_attempt INTEGER NOT NULL, submitted_at INTEGER, accepted_at INTEGER, failed_at INTEGER, locked_until INTEGER NOT NULL DEFAULT 0, last_error TEXT, UNIQUE(payment,token));',
     'CREATE INDEX IF NOT EXISTS outbox_due ON notification_outbox(state,next_attempt,locked_until);',
     'CREATE INDEX IF NOT EXISTS outbox_user ON notification_outbox(user,created);',
   ].join('\n'));
   if (!all('PRAGMA table_info(notification_outbox)').some((column) => column.name === 'isolate')) {
     db.exec('ALTER TABLE notification_outbox ADD COLUMN isolate INTEGER NOT NULL DEFAULT 0;');
+  }
+  if (!all('PRAGMA table_info(notification_outbox)').some((column) => column.name === 'failed_at')) {
+    // Existing failures have no recoverable transition time; leave them unknown.
+    db.exec('ALTER TABLE notification_outbox ADD COLUMN failed_at INTEGER;');
   }
 
   function enqueue(userId, paymentId) {
@@ -40,13 +44,13 @@ function createPushOutbox({ db, config, fetchImpl, clock, transaction }) {
 
   function invalidateToken(job) {
     transaction(() => {
-      run("UPDATE notification_outbox SET state = 'failed', token = NULL, last_error = 'DeviceNotRegistered', locked_until = 0 WHERE token = ? AND session = ? AND state IN ('queued','submitted')", job.token, job.session);
+      run("UPDATE notification_outbox SET state = 'failed', failed_at = ?, token = NULL, last_error = 'DeviceNotRegistered', locked_until = 0 WHERE token = ? AND session = ? AND state IN ('queued','submitted')", clock(), job.token, job.session);
       run('DELETE FROM pushes WHERE token = ? AND session = ?', job.token, job.session);
     });
   }
 
   function fail(job, code) {
-    run("UPDATE notification_outbox SET state = 'failed', last_error = ?, locked_until = 0 WHERE id = ?", code, job.id);
+    run("UPDATE notification_outbox SET state = 'failed', failed_at = ?, last_error = ?, locked_until = 0 WHERE id = ? AND state IN ('queued','submitted')", clock(), code, job.id);
   }
 
   function retryDelay(attempt, retryAfter) {

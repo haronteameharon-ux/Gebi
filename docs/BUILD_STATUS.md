@@ -6,7 +6,7 @@ Verification date: **28 November 2026**.
 
 | Check | Result |
 | --- | --- |
-| Automated domain, real HTTP/SQLite API, security/reliability, mobile-adapter, release, UI-service, and monitoring tests | **86 passed; 0 failed**, including session-race, midnight, notification-configuration, speech-backpressure, and privacy-safe monitoring regressions |
+| Automated domain, real HTTP/SQLite API, security/reliability, mobile-adapter, release, UI-service, and monitoring tests | **88 passed; 0 failed**, including session-race, midnight, notification-configuration, speech-backpressure, privacy-safe monitoring, and failure-time migration regressions |
 | Dependency advisory check | `npm audit --omit=dev` reports **0 known vulnerabilities** in the current lockfile |
 | Expo compatibility/configuration | **20 of 20 Expo Doctor checks passed** |
 | Expo project fingerprint after scoped dependency patch | Generated successfully |
@@ -25,7 +25,7 @@ Verification date: **28 November 2026**.
 
 The real HTTP/SQLite tests cover authentication, cross-user isolation, strict data validation, signatures, idempotency, deletion/relink replay resistance, 625-event pagination, delayed provider timestamps, full-result totals beyond 500 rows, database restart, persistent throttling, proxy trust, TLS/startup gates, session expiry/revocation, outbox retries/receipts, and token cleanup.
 
-The current source additionally includes private delivery-readiness monitoring and fixed-name production security-event logging. Its three monitoring tests passed with the rest of the suite after the concurrent server update was integrated. The verified Android artifact below was built when the suite contained 83 tests; the later monitoring changes affect only the server and documentation, not its mobile source.
+The current source additionally includes private delivery-readiness monitoring and fixed-name production security-event logging. Recent failure counts use recorded failure-transition time; regressions cover late receipt expiry and migration of existing jobs. The verified Android artifact below was built when the suite contained 83 tests; the later monitoring changes affect only the server, its tests, and documentation, not its mobile source.
 
 Tests use synthetic inputs and local/mock provider adapters. They do not send real OTPs/push notifications, connect actual bank accounts, or process money. UI-service/mobile tests exercise the actual modules with React/native/provider adapters replaced; they do not prove device rendering, audibility, hardware key security, or OS background behavior.
 

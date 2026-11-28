@@ -376,6 +376,7 @@ test('notification outbox retries temporary failures, then records provider acce
   await app.outbox.runOnce();
   assert.equal(app.jobs()[0].state, 'provider_accepted');
   assert.equal(app.jobs()[0].last_error, null);
+  assert.equal(app.jobs()[0].failed_at, null);
   service = (await app.request('/v1/health', 'GET', undefined, user.token)).data;
   assert.equal(service.notifications.pending, 0);
   assert.equal(service.notifications.failed, 0);
@@ -393,6 +394,7 @@ test('network failures retry and permanent push errors remain visible as failure
   let job = app.jobs()[0];
   assert.equal(job.state, 'queued');
   assert.equal(job.last_error, 'PushNetworkError');
+  assert.equal(job.failed_at, null);
   app.advance(job.next_attempt - app.now() + 1);
   app.behavior.send = (messages) => reply({ data: messages.map(() => ({
     status: 'error', details: { error: 'InvalidCredentials' },
@@ -401,6 +403,7 @@ test('network failures retry and permanent push errors remain visible as failure
   job = app.jobs()[0];
   assert.equal(job.state, 'failed');
   assert.equal(job.last_error, 'InvalidCredentials');
+  assert.equal(job.failed_at, app.now());
   assert.equal((await app.request('/v1/health', 'GET', undefined, user.token)).data.notifications.failed, 1);
 });
 
@@ -416,6 +419,7 @@ test('DeviceNotRegistered in a receipt removes the token and stops subsequent pu
   await app.outbox.runOnce();
   assert.equal(app.jobs()[0].state, 'failed');
   assert.equal(app.jobs()[0].token, null);
+  assert.equal(app.jobs()[0].failed_at, app.now());
   assert.equal(app.db.prepare('SELECT COUNT(*) AS n FROM pushes').get().n, 0);
   const service = (await app.request('/v1/health', 'GET', undefined, user.token)).data;
   assert.equal(service.currentSessionPushRegistered, false);
@@ -436,6 +440,7 @@ test('token rejection in a batch cannot be overwritten by a later successful tic
   await app.outbox.runOnce();
   assert.deepEqual(app.jobs().map((job) => job.state), ['failed', 'failed']);
   assert.equal(app.jobs().every((job) => job.token === null), true);
+  assert.equal(app.jobs().every((job) => job.failed_at === app.now()), true);
 });
 
 test('missing receipts are checked again without resending and eventually expire explicitly', async (t) => {
@@ -453,6 +458,48 @@ test('missing receipts are checked again without resending and eventually expire
   await app.outbox.runOnce();
   assert.equal(app.jobs()[0].state, 'failed');
   assert.equal(app.sends.length, 1);
+  const failedAt = app.now();
+  assert.equal(app.jobs()[0].failed_at, failedAt);
+  assert.ok(app.jobs()[0].created < failedAt - 24 * 3_600_000);
+  assert.equal((await app.request('/v1/operator/readiness', 'GET', undefined, OPERATOR_TOKEN)).data.failedLast24h, 1);
+  app.advance(24 * 3_600_000 + 1);
+  await app.outbox.runOnce();
+  assert.equal(app.jobs()[0].failed_at, failedAt);
+  assert.equal((await app.request('/v1/operator/readiness', 'GET', undefined, OPERATOR_TOKEN)).data.failedLast24h, 0);
+});
+
+test('outbox migration preserves legacy jobs without inventing failure times', async (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'gebi-outbox-migration-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const file = path.join(directory, 'state.sqlite');
+  const first = await fixture(t, { file });
+  const user = await first.linked();
+  await first.payment(user);
+  first.behavior.send = () => reply({}, 400);
+  await first.outbox.runOnce();
+  const original = first.jobs()[0];
+  assert.equal(original.state, 'failed');
+  // Reconstruct the schema immediately before failed_at was introduced.
+  first.db.exec('ALTER TABLE notification_outbox DROP COLUMN failed_at');
+  await first.close();
+
+  const second = await fixture(t, { file, time: first.now() + 1000 });
+  const legacy = second.jobs()[0];
+  assert.equal(legacy.id, original.id);
+  assert.equal(legacy.state, 'failed');
+  assert.equal(legacy.failed_at, null);
+  assert.equal((await second.request('/v1/operator/readiness', 'GET', undefined, OPERATOR_TOKEN)).data.failedLast24h, 0);
+  await second.payment(user);
+  second.behavior.send = () => reply({}, 400);
+  await second.outbox.runOnce();
+  const newFailure = second.jobs().find((job) => job.id !== legacy.id);
+  assert.equal(newFailure.failed_at, second.now());
+  await second.close();
+
+  const third = await fixture(t, { file, time: second.now() + 1000 });
+  assert.equal(third.jobs().find((job) => job.id === legacy.id).failed_at, null);
+  assert.equal(third.jobs().find((job) => job.id === newFailure.id).failed_at, newFailure.failed_at);
+  assert.equal((await third.request('/v1/operator/readiness', 'GET', undefined, OPERATOR_TOKEN)).data.failedLast24h, 1);
 });
 
 test('session-scoped token replacement and withdrawal cancel only that session pending work', async (t) => {

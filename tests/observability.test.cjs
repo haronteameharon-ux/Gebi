@@ -16,14 +16,32 @@ test('audit sink failure is isolated',()=>assert.doesNotThrow(()=>auditEvent('au
 test('readiness detects stale queued notifications without exposing identifiers',()=>{
   const db = new DatabaseSync(':memory:');
   try {
-    db.exec('CREATE TABLE notification_outbox(state TEXT,created INTEGER)');
+    db.exec('CREATE TABLE notification_outbox(state TEXT,created INTEGER,failed_at INTEGER)');
     const now=1000000;
     assert.equal(readiness(db,{pushConfigured:true},now).ok,true);
-    db.prepare('INSERT INTO notification_outbox VALUES(?,?)').run('submitted',now-900000);
+    db.prepare('INSERT INTO notification_outbox(state,created) VALUES(?,?)').run('submitted',now-900000);
     assert.equal(readiness(db,{pushConfigured:true},now).ok,true);
-    db.prepare('INSERT INTO notification_outbox VALUES(?,?)').run('queued',now-300000);
+    db.prepare('INSERT INTO notification_outbox(state,created) VALUES(?,?)').run('queued',now-300000);
     const r=readiness(db,{pushConfigured:true},now);
     assert.equal(r.ok,false); assert.equal(r.pending,2); assert.equal(r.oldestQueuedSeconds,300);
     assert.equal(readiness(db,{pushConfigured:false},now).ok,false);
   } finally {db.close();}
+});
+
+test('recent failures use the failure time and exclude unknown legacy timestamps', () => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    db.exec('CREATE TABLE notification_outbox(state TEXT, created INTEGER, failed_at INTEGER)');
+    const now = 3 * 86400000;
+    const insert = db.prepare('INSERT INTO notification_outbox VALUES(?,?,?)');
+    insert.run('failed', 0, now); // An old job failed just now.
+    insert.run('failed', 0, now - 86400000); // Inclusive window boundary.
+    insert.run('failed', 0, now - 86400001);
+    insert.run('failed', now, null); // Migration must not invent a failure time.
+    insert.run('queued', now, null);
+    assert.equal(readiness(db, { pushConfigured: true }, now).failedLast24h, 2);
+    assert.equal(readiness(db, { pushConfigured: true }, now + 86400001).failedLast24h, 0);
+  } finally {
+    db.close();
+  }
 });

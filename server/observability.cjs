@@ -22,7 +22,7 @@ function eventFor(method, pathname, status) {
 function readiness(db, config, now) {
   const pending = db.prepare("SELECT COUNT(*) AS count, MIN(created) AS oldest FROM notification_outbox WHERE state IN ('queued','submitted')").get();
   const queued = db.prepare("SELECT COUNT(*) AS count, MIN(created) AS oldest FROM notification_outbox WHERE state = 'queued'").get();
-  const failed = db.prepare("SELECT COUNT(*) AS count FROM notification_outbox WHERE state = 'failed' AND created >= ?").get(now - 86400000);
+  const failed = db.prepare("SELECT COUNT(*) AS count FROM notification_outbox WHERE state = 'failed' AND failed_at >= ?").get(now - 86400000);
   const age = value => value == null ? null : Math.max(0, Math.floor((now-value)/1000));
   const queueAge = age(queued.oldest);
   return { ok: !!config.pushConfigured && (queueAge === null || queueAge < 300), pushConfigured: !!config.pushConfigured, pending: pending.count, queued: queued.count, oldestPendingSeconds: age(pending.oldest), oldestQueuedSeconds: queueAge, failedLast24h: failed.count };
