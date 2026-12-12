@@ -76,6 +76,8 @@ With a configured Android SDK, run `npm run android`. An authenticated Expo/EAS 
 
 The [Android preview workflow](.github/workflows/android-preview.yml) builds a standalone test APK and checks its embedded bundle, identity, signing and permission boundaries. A successful run produces the **Gebi-android-preview** artifact. It uses the separate `com.gebi.app.preview` identity and a public debug signing key. Check the exact commit and run in [BUILD_STATUS.md](docs/BUILD_STATUS.md); an older APK is not evidence that the current notification implementation has been built or tested.
 
+**12 December build:** [download Gebi-android-preview](https://github.com/haronteameharon-ux/Gebi/actions/runs/48991882588/artifacts/16624078557), extract the ZIP, then install `Gebi-android-preview.apk` on an ARM Android phone. The artifact expires on 26 December 2026. Both the [Android build](https://github.com/haronteameharon-ux/Gebi/actions/runs/48991882588) and [source checks/web build](https://github.com/haronteameharon-ux/Gebi/actions/runs/48991882589) passed. This is an installable test package; the real services and bank templates still require the setup below.
+
 ### Online refresh and device limits
 
 **Open Gebi while online at least once each day, and again after restarting the phone.** The signed offline monitoring lease lasts at most 24 hours and never outlives the trial or paid subscription. The foreground app refreshes it; there is no native background entitlement-renewal service. Phone reboot invalidates the cached lease.

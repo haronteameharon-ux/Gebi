@@ -11,7 +11,7 @@ Validation date: **12 December 2026**. This document describes the new notificat
 | Local development gateway | Started `scripts/dev.cjs` and retrieved both web HTML and `/v1/app-config` through its single port with HTTP 200. The returned 15-day/ETB20 plan and CBE/telebirr configuration matched the operator file. Missing real adapters were reported as unconfigured. |
 | Android JavaScript/plugin boundary | Nine checks pass within the full suite: no simulated browser capture, no SMS/Accessibility permission request, exact public-key packaging, independent overlay/listener/alert permissions, and allowlisted bridge fields. |
 | Native Kotlin parser/security harness | **39 checks passed** against actual Kotlin code, covering currency parsing, ambiguous templates, non-credit exclusions, RSA signatures, entitlement expiry, clock rollback and reboot boundaries. |
-| Native Android source typecheck | All six Kotlin source files typechecked with Kotlin 2.2 against real Android 15 API classes. React Native interfaces were stubbed because the actual React Android 0.88.1 AAR request returned HTTP 403. This is not proof of full APK compilation. |
+| Native Android compilation | The actual standalone ARM APK compiled successfully in GitHub Actions using React Native 0.88.2. Kotlin compilation, JavaScript embedding, APK signing, identity and notification/overlay/playback permission checks all passed. This supersedes the preliminary local typecheck using bridge stubs. |
 | Workflow and deployment syntax | Both workflow YAML files and Compose YAML parsed. The Android workflow's three embedded Python programs compiled. Docker/Caddy were not started. |
 | Browser interaction | Connected-browser testing was unavailable in this session; the cloud browser could not reach the workspace's local server. No visual acceptance or successful OTP sign-in is claimed. |
 | Expo online dependency check | Passed after installing the five patch versions required by the live Expo compatibility manifest. |
@@ -22,7 +22,17 @@ The current audit identified newer advisories affecting the previous build depen
 
 The initial online CI run passed all 133 tests and the audit, then correctly stopped at the Expo compatibility gate: [first source run](https://github.com/haronteameharon-ux/Gebi/actions/runs/48991563611). The repository now uses the required patches: Expo 58.1.3, expo-dev-client 58.0.23, expo-notifications 58.1.11, expo-secure-store 58.0.4 and React Native 0.88.2, with their resolved transitive dependencies. No new direct dependency was added. With these updates, the **online** compatibility check passed, all 133 tests passed, audit remained zero, and the web export completed (331 modules). The gate was preserved.
 
-Remote Android build evidence will be recorded after its execution. Do not reuse the previous November artifact as evidence for these changed Android files.
+## Successful GitHub builds and Android download
+
+Both workflows passed for application source commit `5b8d48b1cd76d1b2712c100c88f79bbe42426202`:
+
+- [Source checks and web build](https://github.com/haronteameharon-ux/Gebi/actions/runs/48991882589): 133 tests, zero audit findings, online Expo compatibility and web export passed. The `gebi-web-preview` artifact contains the compiled browser files.
+- [Android build](https://github.com/haronteameharon-ux/Gebi/actions/runs/48991882588): actual standalone APK built successfully and passed all packaging checks.
+- [Download Gebi-android-preview](https://github.com/haronteameharon-ux/Gebi/actions/runs/48991882588/artifacts/16624078557), then extract `Gebi-android-preview.apk`. The artifact ZIP is 38,885,681 bytes and expires on 26 December 2026.
+
+Artifact ZIP SHA-256: `1dcc0c362022cb5209f0f33dc62fdedd5a2e80539e04727075d737d66a1694ab`. This is the ZIP hash, not the APK hash. The archive includes `SHA256SUMS.txt` for the APK and `BUILD-INFO.txt` for the exact build identity and configuration.
+
+The APK is a test build signed with the public Android debug key and uses the separate `com.gebi.app.preview` identity. It contains its own JavaScript bundle and supports the ARM architectures selected by the workflow. It does not need Metro or an Expo account to open. It needs provisioned service configuration for real sign-in, capture and billing. The workflow does not publish an app-store release. Later documentation-only commits do not change the application in this artifact.
 
 ## What the checks do not establish
 
