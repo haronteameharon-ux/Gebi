@@ -1,0 +1,18 @@
+{
+  "version": "2026-12-message-service-1",
+  "plan": {
+    "id": "gebi-monthly",
+    "name": "Gebi Monthly",
+    "trialDays": 15,
+    "amountMinor": 2000,
+    "currency": "ETB",
+    "interval": "month"
+  },
+  "banks": [
+    { "id": "cbe", "name": "Commercial Bank of Ethiopia", "shortName": "CBE", "enabled": true },
+    { "id": "telebirr", "name": "telebirr", "shortName": "telebirr", "enabled": true }
+  ],
+  "rules": [],
+  "support": { "email": "", "phone": "", "url": "", "privacyUrl": "", "termsUrl": "" },
+  "offlineEntitlementHours": 24
+}

@@ -1,0 +1,39 @@
+{
+  "cli": {
+    "appVersionSource": "local"
+  },
+  "build": {
+    "development": {
+      "developmentClient": true,
+      "distribution": "internal",
+      "env": {
+        "GEBI_ENABLE_SMS": "0",
+        "GEBI_ENABLE_NOTIFICATION_CAPTURE": "1",
+        "GEBI_DISTRIBUTION_CHANNEL": "direct"
+      }
+    },
+    "preview": {
+      "distribution": "internal",
+      "android": {
+        "buildType": "apk"
+      },
+      "env": {
+        "GEBI_ENABLE_SMS": "0",
+        "GEBI_ENABLE_NOTIFICATION_CAPTURE": "1",
+        "GEBI_DISTRIBUTION_CHANNEL": "direct"
+      }
+    },
+    "production": {
+      "autoIncrement": true,
+      "env": {
+        "GEBI_ENABLE_SMS": "0",
+        "GEBI_ENABLE_NOTIFICATION_CAPTURE": "1",
+        "GEBI_DISTRIBUTION_CHANNEL": "direct"
+      },
+      "distribution": "internal",
+      "android": {
+        "buildType": "apk"
+      }
+    }
+  }
+}
