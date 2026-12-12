@@ -8,6 +8,20 @@ The plan is **15 days free, then 20 ETB per calendar month**, renewed manually t
 
 ## Open the app in a browser
 
+### Start in GitHub Codespaces
+
+**[Open Gebi in GitHub Codespaces](https://codespaces.new/haronteameharon-ux/Gebi/tree/codex/gebi-mobile-foundation)**
+
+This opens GitHub's creation page with the application branch selected. Choose **Create codespace**. When the editor opens:
+
+1. If the **Restricted Mode** banner appears, select **Manage** and trust the current Gebi folder.
+2. Press **Ctrl+Shift+P**, choose **Tasks: Run Task**, then **Gebi: Start in browser**. You can also press **Ctrl+Shift+B** or enter `npm run browser` in the terminal.
+3. Keep the task running. Port **8081** is configured to open in your browser. If it does not, use **Ports → 8081 → Open in Browser**.
+
+The task shows installation progress on the first run and starts the app and API together. Later runs reuse the installed dependencies when the lockfile and Node major version are unchanged. Installation is started by this task rather than a background container setup command. If the browser opens before the app is ready, the starting page refreshes itself.
+
+If the editor stays empty or the terminal has no prompt, use **Ctrl+Shift+P → Developer: Reload Window**. Repository changes cannot approve Workspace Trust or repair a disconnected Codespaces session. The link above creates a new environment with the latest setup; an existing Codespace must first pull the application branch's changes into its checkout, and container configuration changes require a rebuild to take effect.
+
 ### Get the source branch
 
 The application source is in [haronteameharon-ux/Gebi, branch codex/gebi-mobile-foundation](https://github.com/haronteameharon-ux/Gebi/tree/codex/gebi-mobile-foundation). If GitHub shows only a README on `main`, change the branch selector to that branch. An empty `Gebi-app` repository is not the source checkout.
@@ -33,11 +47,10 @@ Use Node.js **22.13 or later**. With `nvm` installed:
 ```bash
 nvm install 22
 nvm use 22
-npm ci
-npm run dev
+npm run browser
 ```
 
-Run those commands from the folder containing **both `package.json` and `package-lock.json`**. If `npm ci` says that the lockfile is missing, check the repository, branch and current folder first. Generating a new lockfile in an empty repository will not recover the application code.
+Run those commands from the folder containing **both `package.json` and `package-lock.json`**. The browser command installs dependencies as needed. You can still use `npm ci` followed by `npm run dev` for an explicit clean installation. If `npm ci` says that the lockfile is missing, check the repository, branch and current folder first. Generating a new lockfile in an empty repository will not recover the application code.
 
 Open the URL printed after **Gebi browser**. Locally this is `http://localhost:8081`. In GitHub Codespaces, open the **Ports** panel and choose **Open in Browser** for port **8081**. Keep the port private; the gateway uses the same browser origin for the app and its API.
 
@@ -47,7 +60,7 @@ Open the URL printed after **Gebi browser**. Locally this is `http://localhost:8
 | Metro web development server | `8082` | No; the gateway forwards to it |
 | Gebi API | `8083` | No; the gateway forwards `/v1/` and `/health` |
 
-`npm run dev` starts all three. Leave that terminal running while using the app; it is a server, so it does not finish like an installation. Stop it with **Ctrl+C**. To use another set of ports, run `npm run dev -- --port 8091`; the other processes use 8092 and 8093. See [scripts/dev.cjs](scripts/dev.cjs) for the gateway behavior.
+Both `npm run browser` and `npm run dev` start all three; `browser` also handles first-run installation. Leave that terminal running while using the app; it is a server, so it does not finish like an installation. Stop it with **Ctrl+C**. To use another set of ports, run `npm run browser -- --port 8091`; the other processes use 8092 and 8093. See [scripts/browser.cjs](scripts/browser.cjs) for installation and [scripts/dev.cjs](scripts/dev.cjs) for the gateway behavior.
 
 ### What works before provider setup
 

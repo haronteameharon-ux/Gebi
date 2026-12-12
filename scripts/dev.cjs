@@ -33,8 +33,18 @@ const gateway = http.createServer((request, response) => {
     response.writeHead(incoming.statusCode, incoming.headers); incoming.pipe(response);
   });
   upstream.on('error', () => {
-    if (!response.headersSent) response.writeHead(503, { 'Content-Type': 'text/plain', 'Retry-After': '2' });
-    response.end('Gebi is starting. Refresh this page in a moment.');
+    if (response.headersSent) { response.destroy(); return; }
+    const headers = { 'Retry-After': '2', 'Cache-Control': 'no-store' };
+    if (isApi) {
+      response.writeHead(503, { ...headers, 'Content-Type': 'application/json; charset=utf-8' });
+      response.end(JSON.stringify({ error: 'SERVICE_STARTING', message: 'Gebi is starting. Please try again shortly.' }));
+    } else if ((request.method === 'GET' || request.method === 'HEAD') && (request.headers.accept || '').includes('text/html')) {
+      response.writeHead(503, { ...headers, 'Content-Type': 'text/html; charset=utf-8' });
+      response.end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="refresh" content="2"><title>Starting Gebi</title><style>body{font:18px/1.6 system-ui,sans-serif;background:#f6faf8;color:#183c30;max-width:36rem;margin:15vh auto;padding:1.5rem}h1{font-size:2rem}a{color:#126b4a}</style></head><body><h1>Starting Gebi</h1><p>The app will open automatically when it is ready. You can keep this page open.</p><a href="">Refresh now</a></body></html>`);
+    } else {
+      response.writeHead(503, { ...headers, 'Content-Type': 'text/plain; charset=utf-8' });
+      response.end('Gebi is starting. Please try again shortly.');
+    }
   });
   request.on('aborted', () => upstream.destroy()); request.pipe(upstream);
 });
