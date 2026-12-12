@@ -34,7 +34,8 @@ module.exports = ({ config }) => ({
       "android.permission.CAMERA",
       "android.permission.READ_EXTERNAL_STORAGE",
       "android.permission.WRITE_EXTERNAL_STORAGE",
-      "android.permission.SYSTEM_ALERT_WINDOW",
+      ...(process.env.GEBI_ENABLE_NOTIFICATION_CAPTURE === "0"
+        ? ["android.permission.SYSTEM_ALERT_WINDOW"] : []),
       ...(process.env.GEBI_ENABLE_SMS === "1"
         ? []
         : ["android.permission.RECEIVE_SMS"]),
@@ -49,6 +50,8 @@ module.exports = ({ config }) => ({
       { icon: "./assets/notification.png", color: "#16745D" },
     ],
     "./plugins/withGebiSecurity",
+    ...(process.env.GEBI_ENABLE_NOTIFICATION_CAPTURE === "0"
+      ? [] : ["./plugins/withGebiNotifications"]),
     ...(process.env.GEBI_ENABLE_SMS === "1" ? ["./plugins/withGebiSms"] : []),
   ],
   extra: {

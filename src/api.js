@@ -6,8 +6,12 @@ import * as SecureStore from "expo-secure-store";
 function configuredBase(value) {
   if (!value) return "";
   try {
-    const url = new URL(value.trim());
     const development = typeof __DEV__ !== "undefined" && __DEV__;
+    // The development gateway serves the API and Metro on the same origin,
+    // including private Codespaces previews. Production still requires HTTPS.
+    const resolved = value === "same-origin" && development && Platform.OS === "web"
+      && typeof location !== "undefined" ? location.origin : value.trim();
+    const url = new URL(resolved);
     if (url.username || url.password || url.search || url.hash) return "";
     if (url.protocol !== "https:" && !(development && url.protocol === "http:"))
       return "";

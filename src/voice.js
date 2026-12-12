@@ -54,7 +54,10 @@ function reportUnavailable(callback, code = "VOICE_UNAVAILABLE") {
 function validPayment(tx) {
   if (
     !tx ||
-    !BANKS.some((bank) => bank.id === tx.bank) ||
+    !(BANKS.some((bank) => bank.id === tx.bank) ||
+      (tx.status === 'detected' && /^[A-Za-z0-9_-]{1,80}$/.test(tx.bank)
+        && typeof tx.bankName === 'string' && tx.bankName.trim()
+        && tx.bankName.length <= 100 && !/[\u0000-\u001f\u007f]/.test(tx.bankName))) ||
     !Number.isSafeInteger(tx.amountMinor) ||
     tx.amountMinor <= 0 ||
     tx.amountMinor > 99999999999

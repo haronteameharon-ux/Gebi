@@ -2,15 +2,9 @@ name: Gebi Android preview
 
 on:
   workflow_dispatch:
-    inputs:
-      test_samples:
-        description: 'Enable clearly labelled sample data for a UI test build only'
-        type: boolean
-        required: false
-        default: false
   push:
     branches:
-      - codex/gebi-mobile-foundation
+      - 'codex/gebi-*'
     paths-ignore:
       - '**/*.md'
 
@@ -31,9 +25,9 @@ jobs:
       EXPO_NO_TELEMETRY: '1'
       EXPO_NO_DOTENV: '1'
       GEBI_ENABLE_SMS: '0'
-      EXPO_PUBLIC_ENABLE_DEMO: ${{ inputs.test_samples == true && '1' || '0' }}
+      GEBI_ENABLE_NOTIFICATION_CAPTURE: '1'
+      GEBI_ENTITLEMENT_PUBLIC_KEY: ${{ vars.GEBI_ENTITLEMENT_PUBLIC_KEY }}
       EXPO_PUBLIC_API_URL: ${{ vars.GEBI_API_URL }}
-      EXPO_PUBLIC_EAS_PROJECT_ID: ${{ vars.GEBI_EAS_PROJECT_ID }}
       CMAKE_BUILD_PARALLEL_LEVEL: '2'
     steps:
       - name: Check out the requested revision
@@ -59,7 +53,7 @@ jobs:
           npm test
           npx --no-install expo install --check
 
-      - name: Generate Android source with SMS disabled
+      - name: Generate Android message monitoring with SMS inbox access disabled
         run: npx --no-install expo prebuild --platform android --no-install
 
       - name: Install the Android SDK packages required by Expo 58.1
@@ -123,11 +117,12 @@ jobs:
             -Pandroid.enableShrinkResourcesInReleaseBuilds=false \
             -Dorg.gradle.jvmargs='-Xmx3g -XX:MaxMetaspaceSize=768m'
 
-      - name: Verify the APK contains the app and excludes SMS permissions
+      - name: Verify the APK bundle and message-monitoring permission boundaries
         run: |
           python3 - <<'PY'
           import os
           import shutil
+          import re
           import subprocess
           import zipfile
           from pathlib import Path
@@ -143,6 +138,45 @@ jobs:
           permissions = subprocess.check_output([str(build_tools / 'aapt'), 'dump', 'permissions', str(source)], text=True)
           if 'android.permission.READ_SMS' in permissions or 'android.permission.RECEIVE_SMS' in permissions:
               raise SystemExit('The default preview must not request SMS access')
+          for permission in (
+              'android.permission.SYSTEM_ALERT_WINDOW',
+              'android.permission.FOREGROUND_SERVICE',
+              'android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK',
+          ):
+              if permission not in permissions:
+                  raise SystemExit('Missing required native capability: ' + permission)
+          if 'android.permission.BIND_ACCESSIBILITY_SERVICE' in permissions:
+              raise SystemExit('Gebi must not request accessibility-based message scraping')
+          manifest = subprocess.check_output([
+              str(build_tools / 'aapt'), 'dump', 'xmltree', str(source), 'AndroidManifest.xml'
+          ], text=True)
+          services = []
+          current = None
+          service_indent = None
+          for line in manifest.splitlines():
+              node = re.match(r'(\s*)E: ([^\s(]+)', line)
+              if node:
+                  indent = len(node.group(1))
+                  if current is not None and indent <= service_indent:
+                      services.append('\n'.join(current))
+                      current = None
+                  if node.group(2) == 'service':
+                      current = []
+                      service_indent = indent
+              if current is not None:
+                  current.append(line)
+          if current is not None:
+              services.append('\n'.join(current))
+          listeners = [entry for entry in services if 'com.gebi.capture.GebiNotificationListener' in entry]
+          if len(listeners) != 1 or 'android.permission.BIND_NOTIFICATION_LISTENER_SERVICE' not in listeners[0]:
+              raise SystemExit('Notification listener must be protected by Android system binding permission')
+          if 'android.service.notification.NotificationListenerService' not in listeners[0]:
+              raise SystemExit('Notification listener intent is missing')
+          playback = [entry for entry in services if 'com.gebi.capture.GebiAnnouncementService' in entry]
+          if len(playback) != 1 or not re.search(r'android:exported[^\n]*\(type\s+0x12\)\s*0x0+\b', playback[0]):
+              raise SystemExit('The announcement playback service must not be exported')
+          if not re.search(r'android:foregroundServiceType[^\n]*(?:0x0*2\b|mediaPlayback)', playback[0]):
+              raise SystemExit('The announcement service must declare mediaPlayback')
           badging = subprocess.check_output([str(build_tools / 'aapt'), 'dump', 'badging', str(source)], text=True)
           if "package: name='com.gebi.app.preview'" not in badging:
               raise SystemExit('The APK must have its separate preview application ID')
@@ -154,7 +188,10 @@ jobs:
               'Test-only APK signed with the public Android debug key; not a store release.\n'
               'Includes the JavaScript bundle. No Metro server, Expo account, or EAS credentials are needed.\n'
               'Service mode is the default. Missing provider configuration is shown as setup required.\n'
-              'Sample mode is ' + ('enabled for this explicit UI test build' if os.environ.get('EXPO_PUBLIC_ENABLE_DEMO') == '1' else 'disabled') + '.\n'
+              'Sample accounts, payments and fake phone verification are not included.\n'
+              'Notification access and optional floating-alert permission must be granted on the phone.\n'
+              'Native capture requires a provisioned API, signed entitlement and vetted message templates.\n'
+              'Public verification key is ' + ('configured' if os.environ.get('GEBI_ENTITLEMENT_PUBLIC_KEY') else 'not configured') + '.\n'
               'Android SMS is disabled. Supports arm64-v8a and armeabi-v7a devices, Android API 24+.\n'
               'Commit: ' + os.environ['GITHUB_SHA'] + '\n\n' + badging + '\n' + permissions
           )
@@ -180,20 +217,11 @@ jobs:
           The APK contains its own JavaScript bundle and does not need a development server or Expo account.
 
           This is a test build signed with the public Android debug key, with a separate **Gebi Preview** app identity.
-          Service mode is the default. Configure the public repository variables `GEBI_API_URL` and
-          `GEBI_EAS_PROJECT_ID` for a provisioned service; otherwise the app shows that setup is required.
-          The manual workflow's sample-data input is only for a deliberately requested UI test build.
-          SMS access is disabled. This workflow does not publish to an app store.
+          Service mode is the default. Configure the public repository variable `GEBI_API_URL`
+          for a provisioned service; otherwise the app shows that setup is required.
+          Configure `GEBI_ENTITLEMENT_PUBLIC_KEY` with the server's RSA PUBLIC key (PEM or base64 PEM).
+          The private signing key must remain on the server. Phone verification, billing and templates require provisioned services.
+          Users separately grant notification access, notification posting, and optional floating alerts on the phone.
+          Message detection does not connect bank accounts or confirm bank settlement.
+          SMS inbox access is disabled. This workflow does not publish to an app store.
           EOF
-
-      - name: Compile the opt-in SMS integration without distributing it
-        env:
-          GEBI_ENABLE_SMS: '1'
-          NODE_ENV: production
-        run: |
-          npx --no-install expo prebuild --platform android --clean --no-install
-          cd android
-          chmod +x gradlew
-          ./gradlew :app:compileReleaseKotlin --no-daemon --stacktrace --max-workers=2 \
-            -PreactNativeArchitectures=arm64-v8a \
-            -Dorg.gradle.jvmargs='-Xmx3g -XX:MaxMetaspaceSize=768m'

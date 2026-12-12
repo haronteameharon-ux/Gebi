@@ -11,6 +11,7 @@ const { BANKS, phoneNumber, validAmount } = require('../src/domain.cjs');
 const { loadConfig, requestIdentity, applySecurityHeaders } = require('./security.cjs');
 const { createPushOutbox } = require('./push-outbox.cjs');
 const { auditEvent, eventFor, readiness } = require('./observability.cjs');
+const { createSaasService } = require('./saas.cjs');
 
 const BODY_LIMIT = 65_536;
 const OTP_LIFETIME = 5 * 60_000;
@@ -20,7 +21,7 @@ const SECRET_KEYS = new Set(['OTP_SECRET', 'PAYMENT_WEBHOOK_SECRET', 'OPERATOR_T
 const RECIPIENT = /^[A-Za-z0-9:_-]{8,160}$/;
 const CLOCK_TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 const DEFAULT_SETTINGS = {
-  hideAmount: true, voice: true, quiet: false,
+  hideAmount: true, voice: true, quiet: false, enabled: true, overlay: false,
   quietStart: '22:00', quietEnd: '06:00', language: 'en', voiceLanguage: 'en',
   timeZone: 'Africa/Addis_Ababa',
 };
@@ -69,7 +70,7 @@ function validateSettings(data) {
   const allowed = Object.keys(DEFAULT_SETTINGS);
   requireValue(Object.keys(data).every((key) => allowed.includes(key)), 'Unknown preference');
   for (const [key, value] of Object.entries(data)) {
-    if (['hideAmount', 'voice', 'quiet'].includes(key)) {
+    if (['hideAmount', 'voice', 'quiet', 'enabled', 'overlay'].includes(key)) {
       requireValue(typeof value === 'boolean', 'Invalid preference');
     } else if (['quietStart', 'quietEnd'].includes(key)) {
       requireValue(typeof value === 'string' && CLOCK_TIME.test(value), 'Invalid quiet hours');
@@ -188,6 +189,7 @@ function createGebiServer({ env = process.env, fetchImpl = globalThis.fetch, clo
     }
   }
   transaction(() => {
+    ensureColumn('otp', 'pending_name', "TEXT NOT NULL DEFAULT ''");
     ensureColumn('sessions', 'id', 'TEXT');
     ensureColumn('sessions', 'created', 'INTEGER NOT NULL DEFAULT 0');
     ensureColumn('sessions', 'last_seen', 'INTEGER NOT NULL DEFAULT 0');
@@ -212,6 +214,7 @@ function createGebiServer({ env = process.env, fetchImpl = globalThis.fetch, clo
     db.exec('CREATE UNIQUE INDEX IF NOT EXISTS payments_sequence ON payments(user,sequence);');
   });
   const outbox = createPushOutbox({ db, config, fetchImpl, clock, transaction });
+  const saas = createSaasService({ db, env, fetchImpl, clock, transaction });
 
   function eventCursor(userId) {
     return String(one('SELECT last FROM payment_sequences WHERE user = ?', userId)?.last || 0);
@@ -373,6 +376,13 @@ function createGebiServer({ env = process.env, fetchImpl = globalThis.fetch, clo
   function startChallenge(data) {
     const phone = phoneNumber(data.phone);
     requireValue(phone, 'Invalid Ethiopian phone number');
+    const name = data.name === undefined ? '' : data.name;
+    requireValue(typeof name === 'string' && name.trim().length <= 60
+      && (data.name === undefined || name.trim().length > 0)
+      && !/[\u0000-\u001f\u007f]/.test(name), 'Enter a valid name');
+    if (config.messageService && !one('SELECT 1 FROM users WHERE phone = ?', phone)) {
+      requireValue(name.trim().length > 0, 'Enter your name to create your account');
+    }
     requireConfigured('OTP_SECRET', 'OTP_PROVIDER_URL', 'OTP_PROVIDER_TOKEN');
     otpUrl();
     const now = clock();
@@ -390,8 +400,8 @@ function createGebiServer({ env = process.env, fetchImpl = globalThis.fetch, clo
       run('INSERT INTO otp_requests(phone,created) VALUES(?,?)', phone, now);
       run('DELETE FROM otp WHERE expires <= ? OR phone = ?', now, phone);
       run(
-        'INSERT INTO otp(id,phone,digest,expires,created) VALUES(?,?,?,?,?)',
-        id, phone, mac(config.OTP_SECRET, id + ':' + code), now + OTP_LIFETIME, now,
+        'INSERT INTO otp(id,phone,digest,expires,created,pending_name) VALUES(?,?,?,?,?,?)',
+        id, phone, mac(config.OTP_SECRET, id + ':' + code), now + OTP_LIFETIME, now, name.trim(),
       );
     });
     return { id, phone, code };
@@ -409,17 +419,28 @@ function createGebiServer({ env = process.env, fetchImpl = globalThis.fetch, clo
       const now = clock();
       const challenge = one('SELECT * FROM otp WHERE id = ?', data.challenge);
       if (!challenge || challenge.expires <= now || challenge.attempts >= 5) return null;
+      const failures = one('SELECT * FROM otp_failures WHERE phone = ?', challenge.phone);
+      if (failures && failures.window_end > now && failures.failures >= 10) return null;
       run('UPDATE otp SET attempts = attempts + 1 WHERE id = ?', challenge.id);
-      if (!equal(challenge.digest, mac(config.OTP_SECRET, challenge.id + ':' + data.code))) return null;
+      if (!equal(challenge.digest, mac(config.OTP_SECRET, challenge.id + ':' + data.code))) {
+        if (failures && failures.window_end > now) {
+          run('UPDATE otp_failures SET failures = failures + 1 WHERE phone = ?', challenge.phone);
+        } else {
+          run('INSERT INTO otp_failures(phone,failures,window_end) VALUES(?,1,?) ON CONFLICT(phone) DO UPDATE SET failures = 1,window_end = excluded.window_end', challenge.phone, now + 3_600_000);
+        }
+        return null;
+      }
+      run('DELETE FROM otp_failures WHERE phone = ?', challenge.phone);
       run('DELETE FROM otp WHERE id = ?', challenge.id);
       run('DELETE FROM sessions WHERE expires <= ? OR last_seen <= ?', now, now - config.sessionIdleMs);
-      run('INSERT OR IGNORE INTO users(id,phone) VALUES(?,?)', crypto.randomUUID(), challenge.phone);
+      run('INSERT OR IGNORE INTO users(id,phone,name) VALUES(?,?,?)', crypto.randomUUID(), challenge.phone, challenge.pending_name);
+      if (challenge.pending_name) run("UPDATE users SET name = ? WHERE phone = ? AND name = ''", challenge.pending_name, challenge.phone);
       const user = one('SELECT * FROM users WHERE phone = ?', challenge.phone);
       const token = crypto.randomBytes(32).toString('base64url');
       run('INSERT INTO sessions(digest,user,expires,id,created,last_seen,device_label) VALUES(?,?,?,?,?,?,?)',
         hash(token), user.id, now + config.sessionAbsoluteMs, crypto.randomUUID(), now, now, deviceLabel);
       run('DELETE FROM sessions WHERE digest IN (SELECT digest FROM sessions WHERE user = ? ORDER BY created DESC,id DESC LIMIT -1 OFFSET 20)', user.id);
-      return { token, profile: publicProfile(user), settings: userSettings(user) };
+      return { token, profile: publicProfile(user), settings: userSettings(user), subscription: saas.subscription(user), ...saas.preferences(user) };
     });
     if (!result) throw problem(401, 'Invalid or expired code');
     return result;
@@ -511,6 +532,9 @@ function createGebiServer({ env = process.env, fetchImpl = globalThis.fetch, clo
           webhookConfigured: configured('PAYMENT_WEBHOOK_SECRET'),
         });
       }
+      if (pathname === '/v1/app-config' && method === 'GET') {
+        return reply(200, { ...saas.publicConfig(), auth: { configured: otpConfigured() } });
+      }
       if (pathname === '/v1/operator/readiness' && method === 'GET') {
         requireConfigured('OPERATOR_TOKEN');
         if (!equal(request.headers.authorization, 'Bearer ' + config.OPERATOR_TOKEN)) {
@@ -538,6 +562,10 @@ function createGebiServer({ env = process.env, fetchImpl = globalThis.fetch, clo
         return reply(200, verifyChallenge(data, request));
       }
 
+      if (config.messageService && (pathname.startsWith('/v1/accounts')
+        || pathname === '/v1/operator/link-account' || pathname === '/v1/webhooks/payment')) {
+        return reply(404, { error: 'Bank account linking is not part of the message service' });
+      }
       if (pathname === '/v1/operator/link-account' && method === 'POST') {
         requireConfigured('OPERATOR_TOKEN');
         if (!equal(request.headers.authorization, 'Bearer ' + config.OPERATOR_TOKEN)) {
@@ -565,8 +593,18 @@ function createGebiServer({ env = process.env, fetchImpl = globalThis.fetch, clo
         return;
       }
 
+      if (pathname === '/v1/webhooks/billing' && method === 'POST') {
+        return reply(200, await saas.webhook(data, raw, request.headers));
+      }
+
       const user = authenticate(request);
       throttle('user:' + user.id, 300, 60_000);
+      if (pathname === '/v1/subscription' && method === 'GET') return reply(200, saas.subscription(user));
+      if (pathname === '/v1/preferences' && method === 'PATCH') return reply(200, saas.updatePreferences(user, data));
+      if (pathname === '/v1/device/config' && method === 'GET') return reply(200, saas.deviceConfig(user));
+      if (pathname === '/v1/billing/checkout' && method === 'POST') return reply(200, await saas.checkout(user));
+      if (pathname === '/v1/billing/verify' && method === 'POST') return reply(200, await saas.verify(user, data));
+      if (pathname === '/v1/billing/history' && method === 'GET') return reply(200, saas.history(user));
       if (pathname === '/v1/health' && method === 'GET') {
         return reply(200, { ok: true, ...serviceState(user) });
       }
@@ -581,6 +619,8 @@ function createGebiServer({ env = process.env, fetchImpl = globalThis.fetch, clo
             eventCursor: eventCursor(user.id),
             historyLimited: rows.length > 500,
             service: serviceState(user),
+            subscription: saas.subscription(user),
+            ...saas.preferences(user),
           };
         });
         return reply(200, snapshot);
@@ -627,8 +667,10 @@ function createGebiServer({ env = process.env, fetchImpl = globalThis.fetch, clo
       }
       if (pathname === '/v1/me' && method === 'DELETE') {
         transaction(() => {
+          saas.ensureUser(user); // retain a keyed trial tombstone after deleting personal records
           run('DELETE FROM otp WHERE phone = ?', user.phone);
           run('DELETE FROM otp_requests WHERE phone = ?', user.phone);
+          run('DELETE FROM otp_failures WHERE phone = ?', user.phone);
           run('DELETE FROM users WHERE id = ?', user.id);
         });
         return reply(200, { ok: true });

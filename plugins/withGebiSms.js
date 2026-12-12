@@ -127,7 +127,7 @@ module.exports = function withGebiSms(config) {
       fs.mkdirSync(assets, { recursive: true });
       for (const filename of fs
         .readdirSync(source)
-        .filter((name) => name.endsWith(".kt"))) {
+        .filter((name) => ["GebiSms.kt", "GebiSecureStore.kt"].includes(name))) {
         fs.copyFileSync(
           path.join(source, filename),
           path.join(target, filename),

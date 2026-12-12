@@ -8,11 +8,14 @@ services:
       - ../server/.env
     environment:
       NODE_ENV: production
+      GEBI_SERVICE_MODE: messages
       HOST: 0.0.0.0
       PORT: '8787'
       DB_PATH: /data/gebi.sqlite
       PUBLIC_API_ORIGIN: https://${GEBI_DOMAIN:?Set GEBI_DOMAIN in deploy/.env}
       TRUSTED_PROXY_IPS: ${GEBI_PROXY_IP:-172.30.8.2}
+      GEBI_SERVICE_CONFIG_FILE: /run/gebi/service-config.json
+      GEBI_ENTITLEMENT_PRIVATE_KEY_FILE: /run/gebi/entitlement-private.pem
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
@@ -20,6 +23,12 @@ services:
       - /tmp:size=16m,mode=1777
     volumes:
       - gebi-data:/data
+      - type: bind
+        source: ../server/private
+        target: /run/gebi
+        read_only: true
+        bind:
+          create_host_path: false
     networks:
       - service
     healthcheck:

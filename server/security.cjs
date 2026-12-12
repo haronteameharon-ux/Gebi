@@ -34,6 +34,10 @@ function loadConfig(env) {
     throw new Error('Invalid configuration: NODE_ENV');
   }
   const config = { ...env };
+  if (env.GEBI_SERVICE_MODE && !['messages', 'legacy'].includes(env.GEBI_SERVICE_MODE)) {
+    throw new Error('Invalid configuration: GEBI_SERVICE_MODE');
+  }
+  config.messageService = env.GEBI_SERVICE_MODE === 'messages';
   config.production = env.NODE_ENV === 'production';
   config.sessionIdleMs = parseInteger(env, 'SESSION_IDLE_SECONDS', 604800, 300, 604800) * 1000;
   config.sessionAbsoluteMs = parseInteger(env, 'SESSION_ABSOLUTE_SECONDS', 2592000, 3600, 2592000) * 1000;
@@ -49,7 +53,9 @@ function loadConfig(env) {
   config.pushConfigured = typeof env.EXPO_ACCESS_TOKEN === 'string' && !!env.EXPO_ACCESS_TOKEN.trim();
 
   if (config.production) {
-    const secrets = ['OTP_SECRET', 'PAYMENT_WEBHOOK_SECRET', 'OPERATOR_TOKEN'];
+    const secrets = config.messageService
+      ? ['OTP_SECRET', 'OPERATOR_TOKEN', 'TRIAL_IDENTITY_SECRET']
+      : ['OTP_SECRET', 'PAYMENT_WEBHOOK_SECRET', 'OPERATOR_TOKEN'];
     for (const name of secrets) {
       if (typeof env[name] !== 'string' || env[name].trim().length < 32) {
         throw new Error('Production configuration required: ' + name);
@@ -58,10 +64,16 @@ function loadConfig(env) {
     if (new Set(secrets.map((name) => env[name])).size !== secrets.length) {
       throw new Error('Production secrets must be independent');
     }
-    for (const name of ['OTP_PROVIDER_TOKEN', 'EXPO_ACCESS_TOKEN']) {
+    for (const name of (config.messageService ? ['OTP_PROVIDER_TOKEN'] : ['OTP_PROVIDER_TOKEN', 'EXPO_ACCESS_TOKEN'])) {
       if (typeof env[name] !== 'string' || !env[name].trim()) {
         throw new Error('Production configuration required: ' + name);
       }
+    }
+    if (config.messageService && !env.GEBI_ENTITLEMENT_PRIVATE_KEY && !env.GEBI_ENTITLEMENT_PRIVATE_KEY_FILE) {
+      throw new Error('Production message entitlement signing key required');
+    }
+    if (config.messageService && !env.GEBI_SERVICE_CONFIG_FILE) {
+      throw new Error('Production message service configuration file required');
     }
     if (!httpsUrl(env.OTP_PROVIDER_URL)) throw new Error('Production HTTPS adapter required: OTP_PROVIDER_URL');
     if (!httpsUrl(env.PUBLIC_API_ORIGIN, { originOnly: true })) {

@@ -17,3 +17,5 @@ artifacts
 **/*.p8
 **/*.key
 **/*.pem
+server/private
+server/service-config.json

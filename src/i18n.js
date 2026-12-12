@@ -681,7 +681,8 @@ export const tr = (lang, key) =>
   ({ en, am, ti })[lang]?.[key] ?? en[key] ?? key;
 export function announcement(tx, lang) {
   const { bankFor, formatMoney } = require("./domain.cjs");
-  const bank = bankFor(tx.bank).short,
+  const bank = typeof tx.bankName === 'string' && tx.bankName.trim()
+      ? tx.bankName.trim() : bankFor(tx.bank).short,
     a = formatMoney(tx.amountMinor);
   if (lang === "am")
     return `${tx.status === "demo" ? "ሙከራ። " : tx.status === "detected" ? "ያልተረጋገጠ። " : ""}ከ${bank} ${a} ብር ገቢ ተደርጓል።`;

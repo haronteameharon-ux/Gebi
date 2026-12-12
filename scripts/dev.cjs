@@ -1,37 +1,69 @@
 const { spawn } = require('node:child_process');
-
-// Accept common preview-host arguments while keeping Expo's CLI contract.
+const http = require('node:http');
+const net = require('node:net');
 const args = process.argv.slice(2);
-const valueAfter = (flag) => {
-  const at = args.indexOf(flag);
-  return at >= 0 ? args[at + 1] : undefined;
+const after = (key) => { const index = args.indexOf(key); return index < 0 ? undefined : args[index + 1]; };
+const port = Number(after('--port') || process.env.PORT || 8081);
+if (!Number.isInteger(port) || port < 1024 || port > 65533) {
+  console.error('Choose a development port between 1024 and 65533.'); process.exit(1);
+}
+if (!require('node:fs').existsSync('package-lock.json')) {
+  console.error('Open the Gebi source folder containing package.json and package-lock.json.'); process.exit(1);
+}
+const metroPort = port + 1;
+const apiPort = port + 2;
+const external = process.env.CODESPACE_NAME && process.env.GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN
+  ? 'https://' + process.env.CODESPACE_NAME + '-' + port + '.' + process.env.GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN
+  : 'http://localhost:' + port;
+const children = [];
+let stopping = false;
+const spawnNode = (arguments_, environment) => {
+  const child = spawn(process.execPath, arguments_, { stdio: 'inherit', env: environment });
+  children.push(child);
+  child.on('error', (error) => { console.error(error.message); shutdown(1); });
+  child.on('exit', (code) => { if (!stopping) shutdown(code || 1); });
+  return child;
 };
-const host = valueAfter('--host') || 'localhost';
-const port = valueAfter('--port') || process.env.PORT || '8081';
-if (!/^\d+$/.test(port) || Number(port) < 1 || Number(port) > 65535) {
-  console.error('Choose a valid preview port (1–65535).');
-  process.exit(1);
-}
-const expoHost = ['localhost', 'lan', 'tunnel'].includes(host)
-  ? host
-  : host === '0.0.0.0' ? 'lan' : 'localhost';
-const child = spawn(process.execPath, [
-  require.resolve('expo/bin/cli'), 'start', '--web',
-  '--host', expoHost, '--port', port,
-], {
-  stdio: 'inherit',
-  env: {
-    ...process.env,
-    // Local-only previews do not need network service discovery.
-    ...(expoHost === 'localhost' ? { EXPO_UNSTABLE_BONJOUR: '0' } : {}),
-  },
+// A single origin avoids private Codespaces port authentication and CORS trouble.
+// All targets are fixed loopback ports; this is a development gateway, not an open proxy.
+const gateway = http.createServer((request, response) => {
+  const isApi = request.url.startsWith('/v1/') || request.url === '/health';
+  const upstream = http.request({ hostname: '127.0.0.1', port: isApi ? apiPort : metroPort,
+    path: request.url, method: request.method, headers: request.headers }, (incoming) => {
+    response.writeHead(incoming.statusCode, incoming.headers); incoming.pipe(response);
+  });
+  upstream.on('error', () => {
+    if (!response.headersSent) response.writeHead(503, { 'Content-Type': 'text/plain', 'Retry-After': '2' });
+    response.end('Gebi is starting. Refresh this page in a moment.');
+  });
+  request.on('aborted', () => upstream.destroy()); request.pipe(upstream);
 });
-
-child.on('error', (error) => {
-  console.error(error.message);
-  process.exitCode = 1;
+gateway.on('upgrade', (request, socket, head) => {
+  if (request.url.startsWith('/v1/')) { socket.destroy(); return; }
+  const upstream = net.connect(metroPort, '127.0.0.1', () => {
+    const headers = [request.method + ' ' + request.url + ' HTTP/' + request.httpVersion];
+    for (let i = 0; i < request.rawHeaders.length; i += 2) headers.push(request.rawHeaders[i] + ': ' + request.rawHeaders[i + 1]);
+    upstream.write(headers.join('\r\n') + '\r\n\r\n'); if (head.length) upstream.write(head);
+    socket.pipe(upstream); upstream.pipe(socket);
+  });
+  upstream.on('error', () => socket.destroy()); socket.on('error', () => upstream.destroy());
 });
-child.on('exit', (code) => { process.exitCode = code ?? 1; });
-for (const signal of ['SIGINT', 'SIGTERM']) {
-  process.on(signal, () => child.kill(signal));
+function shutdown(code = 0) {
+  if (stopping) return; stopping = true;
+  for (const child of children) child.kill('SIGTERM');
+  gateway.close(); process.exitCode = code;
+  const timeout = setTimeout(() => process.exit(code), 2500); timeout.unref();
 }
+for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => shutdown(0));
+gateway.on('error', (error) => { console.error(error.message); shutdown(1); });
+gateway.listen(port, after('--host') === '0.0.0.0' || process.env.CODESPACES === 'true' ? '0.0.0.0' : '127.0.0.1', () => {
+  console.log('\nGebi browser: ' + external + '\nOpen port ' + port + ' in Codespaces. Keep this terminal running.\n');
+  spawnNode(['--env-file-if-exists=server/.env', 'server/index.cjs'], {
+    ...process.env, NODE_ENV: 'development', GEBI_SERVICE_MODE: 'messages', HOST: '127.0.0.1',
+    PORT: String(apiPort), WEB_ORIGIN: external,
+  });
+  spawnNode([require.resolve('expo/bin/cli'), 'start', '--web', '--host', 'localhost', '--port', String(metroPort)], {
+    ...process.env, NODE_ENV: 'development', EXPO_PUBLIC_API_URL: 'same-origin',
+    EXPO_UNSTABLE_BONJOUR: '0', EXPO_PACKAGER_PROXY_URL: external,
+  });
+});

@@ -1,28 +1,40 @@
-# Single-instance HTTPS deployment template
+# Deploy the message-based Gebi service
 
-This template places the API behind Caddy, keeps its port off the public host, uses a persistent SQLite volume, runs the API as a non-root user, and restricts container privileges. Its YAML and embedded scripts are checked locally. **Docker/Caddy have not been run in the development workspace**, so validate this template on a staging host before customer traffic.
+This is a single-instance Node/SQLite API behind Caddy HTTPS. It keeps the API port private, uses a persistent data volume, and runs the API without root privileges. **Docker/Caddy have not been exercised on a staging host in this revision.** Validate the template and actual integrations before customer traffic. The web bundle is hosted separately; the Android app connects to the public API.
 
-## Configure
+## Prepare configuration
 
-Use a Linux host with current Docker/Compose, a domain pointing to it, and inbound ports 80/443 available for Caddy's HTTPS certificate flow. Use encrypted host storage and keep private backups.
-
-From the repository root:
+Use a Linux host with Docker/Compose, an API domain pointing to the host, inbound ports 80/443, encrypted storage and private backups. From the repository root:
 
 ```bash
 cp server/.env.example server/.env
 cp deploy/.env.example deploy/.env
+mkdir -p server/private
+cp server/service-config.example.json server/private/service-config.json
 ```
 
-Set `GEBI_DOMAIN` in `deploy/.env` to your API hostname, without a scheme or path. Choose a non-overlapping private subnet/proxy IP if the supplied network conflicts with the host. The Compose template passes the exact edge-container IP to `TRUSTED_PROXY_IPS`; do not trust every address or arbitrary client forwarding headers.
+Set `GEBI_DOMAIN` in `deploy/.env` to the API hostname without a scheme or path. Select a nonconflicting private subnet and exact Caddy container IP. Compose overrides production mode, message-service mode, the database path, listening address, public API origin and trusted proxy address.
 
-Set these values in `server/.env` through your secret-management process:
+Configure `server/.env` with three independent random secrets of at least 32 characters: `OTP_SECRET`, `OPERATOR_TOKEN`, and `TRIAL_IDENTITY_SECRET`. Preserve the trial-identity secret across deployments. Configure an authorized HTTPS SMS adapter with `OTP_PROVIDER_URL` and `OTP_PROVIDER_TOKEN`. Set `WEB_ORIGIN` to the exact HTTPS web app origin if using the browser interface.
 
-- Three **distinct**, cryptographically random values of at least 32 characters: `OTP_SECRET`, `PAYMENT_WEBHOOK_SECRET`, and `OPERATOR_TOKEN`.
-- Your authorized HTTPS `OTP_PROVIDER_URL` and `OTP_PROVIDER_TOKEN`.
-- `EXPO_ACCESS_TOKEN` with Expo enhanced push security enabled, plus the project’s separately provisioned Android/iOS push credentials.
-- An exact HTTPS `WEB_ORIGIN` only if the browser interface will access the API.
+Generate an RSA entitlement signing key of at least 2048 bits through your operator key-management process. Place the private key at `server/private/entitlement-private.pem`. The matching public key goes in the Android build variable `GEBI_ENTITLEMENT_PUBLIC_KEY`. This key is separate from the telebirr merchant signing key. Set permissions so the container's non-root `node` user can read the mounted files without making private keys public.
 
-The Compose file overrides `NODE_ENV`, database path, bind address, public origin, and trusted edge IP. Missing production configuration causes startup to fail. Do not replace provider adapters with demo responses.
+Compose mounts `server/private` read-only at `/run/gebi`, and selects `/run/gebi/service-config.json` and `/run/gebi/entitlement-private.pem`. The directory must already exist; it is excluded from Git and Docker image builds. Do not bake credentials into an image.
+
+The sample service configuration supplies the requested 15-day trial and ETB20/calendar-month plan, CBE and telebirr names, and **no active message patterns**. Add reviewed rules from redacted real incoming messages as documented in [Integration](../docs/INTEGRATION.md). Add operator support and legal links. Empty rules leave detection and subscription checkout unavailable.
+
+## Activate direct telebirr payments
+
+Obtain the approved merchant application credentials and platform verification key from Ethio telecom. Configure every `TELEBIRR_*` setting listed in `server/.env.example`, including the correct sandbox or production API and hosted checkout addresses. Keep sandbox and production environments separate.
+
+For mounted keys, for example:
+
+```dotenv
+TELEBIRR_MERCHANT_PRIVATE_KEY_FILE=/run/gebi/telebirr-merchant-private.pem
+TELEBIRR_PLATFORM_PUBLIC_KEY_FILE=/run/gebi/telebirr-platform-public.pem
+```
+
+Place those actual provisioned files in `server/private`. Register the exact HTTPS callback ending in `/v1/webhooks/billing` with the merchant service. Use `GEBI_DISTRIBUTION_CHANNEL=direct` for the direct APK release. Live payment capture requires merchant acceptance testing; a successful development build does not activate payments. See [Research](../docs/RESEARCH_SAAS.md) for the official contract sources.
 
 ## Start and verify
 
@@ -32,24 +44,14 @@ docker compose --env-file deploy/.env -f deploy/compose.yaml up --build -d
 docker compose --env-file deploy/.env -f deploy/compose.yaml ps
 ```
 
-Check the public HTTPS `/health` response, certificate chain, firewall, provider delivery, and authenticated `/v1/health`. The health route is a liveness/configuration signal, not proof of successful bank integration. Do not expose port 8787 on the host. Check that public `/v1/operator/link-account` returns 404.
+Verify public HTTPS `/health`, `/v1/app-config`, OTP delivery, authenticated `/v1/me`, signed device configuration and telebirr sandbox payment verification. `/health` is liveness, not proof of phone monitoring or successful payments. Keep port 8787 private. Public `/v1/operator/*` must return 404; message mode rejects old bank-account provisioning routes independently.
 
-The Caddy configuration overwrites forwarded client IP/protocol headers. Keep Caddy as the direct public edge for this template. If adding a CDN or another proxy, explicitly redesign and test that trust boundary; do not blindly enable all forwarded headers.
+Caddy overwrites the forwarded client address and protocol. If adding a CDN or another proxy, redesign and test the trust boundary; do not trust arbitrary forwarded headers.
 
-## Private account provisioning
+## Operate safely
 
-`/v1/operator/link-account` is deliberately blocked at the public proxy. Before deploying a real institution adapter, provide a **separate private authenticated TLS management path** reachable only by authorized provisioning services/operators, with audit logging and verified recipient ownership. An operator bearer token alone is not a reason to expose this management route publicly. Last-four account digits do not prove ownership.
+Run one API process per SQLite database. Use a SQLite-aware backup that includes committed WAL state, and test restoration. Preserve subscription/trial records, invoice snapshots and the trial-identity secret. The database is not encrypted by this application; use encrypted disks/backups with restricted access. Local parsed phone history stays on each device and is not a server backup.
 
-This template does not invent an institution's account-verification workflow or a management-network identity. Complete that integration with the authorized provider.
+Monitor disk capacity, API/OTP errors, signed configuration readiness, payment verification failures, stale pending checkouts and backups. Logs must exclude codes, tokens, raw financial messages and provider secrets. The legacy push-readiness endpoint is not message-monitoring health; [Operations](../docs/OPERATIONS.md) explains the actual boundaries.
 
-## Operations and data
-
-Run one API instance per SQLite database. Do not mount one SQLite file into independent replicas. Outbox rows and event sequences persist in the same database as payment records, so protect the volume throughout upgrades.
-
-Use a consistent SQLite backup method that accounts for WAL transactions; copying only a live `.sqlite` file can lose recent records. Test encrypted backups and restoration to a separate staging instance. Define retention for payment/account records and the opaque replay hashes retained after deletion. Keep production data out of source control and test fixtures.
-
-Monitor service liveness, disk capacity, OTP delivery failures, outbox pending/failed counts, provider errors, and reconciliation discrepancies. Do not log phone codes, session tokens, provider secrets, or raw financial messages. Alerts/monitoring integrations are operational configuration and are not provisioned by this repository.
-
-Review/update container base images and dependencies deliberately. Pin tested image digests in the actual deployment for reproducible production releases. The `node:22-bookworm-slim` and `caddy:2` tags in this starting template are updateable tags, not immutable attestations.
-
-Reference: [Caddy reverse proxy documentation](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy), [automatic HTTPS](https://caddyserver.com/docs/automatic-https), and the repository's [security decisions](../docs/SECURITY.md).
+Review container updates and pin tested image digests in the deployment. The `node:22-bookworm-slim` and `caddy:2` template tags are not immutable release attestations.
