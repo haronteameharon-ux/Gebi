@@ -14,13 +14,13 @@ Validation date: **12 December 2026**. This document describes the new notificat
 | Native Android source typecheck | All six Kotlin source files typechecked with Kotlin 2.2 against real Android 15 API classes. React Native interfaces were stubbed because the actual React Android 0.88.1 AAR request returned HTTP 403. This is not proof of full APK compilation. |
 | Workflow and deployment syntax | Both workflow YAML files and Compose YAML parsed. The Android workflow's three embedded Python programs compiled. Docker/Caddy were not started. |
 | Browser interaction | Connected-browser testing was unavailable in this session; the cloud browser could not reach the workspace's local server. No visual acceptance or successful OTP sign-in is claimed. |
-| Expo online dependency check | `npx expo install --check` encountered an HTTP proxy timeout locally. The CI gate remains enabled. |
+| Expo online dependency check | Passed after installing the five patch versions required by the live Expo compatibility manifest. |
 
 ## Dependency updates
 
-The current audit identified newer advisories affecting the previous build dependencies. Narrow overrides now select `cross-spawn` 7.1.2 and `@expo/fingerprint`'s `minimatch` 11.0.12. Only those two dependency records changed; Expo 58.1.0 and React Native 0.88.1 remain unchanged. After the updates, `npm audit --omit=dev` reported **zero known vulnerabilities**, all 133 tests passed again, the web export completed, and Expo Android fingerprint generation succeeded. This is a point-in-time registry audit, not a security certification.
+The current audit identified newer advisories affecting the previous build dependencies. Narrow overrides now select `cross-spawn` 7.1.2 and `@expo/fingerprint`'s `minimatch` 11.0.12. That initial security patch changed only those two dependency records. The first GitHub run then identified five additional patch versions required by Expo’s current compatibility manifest. After the updates, `npm audit --omit=dev` reported **zero known vulnerabilities**, all 133 tests passed again, the web export completed, and Expo Android fingerprint generation succeeded. This is a point-in-time registry audit, not a security certification.
 
-An additional offline Expo compatibility check returned “Dependencies are up to date”; Expo warns that offline validation is less reliable. The normal online check remains a CI gate.
+The initial online CI run passed all 133 tests and the audit, then correctly stopped at the Expo compatibility gate: [first source run](https://github.com/haronteameharon-ux/Gebi/actions/runs/48991563611). The repository now uses the required patches: Expo 58.1.3, expo-dev-client 58.0.23, expo-notifications 58.1.11, expo-secure-store 58.0.4 and React Native 0.88.2, with their resolved transitive dependencies. No new direct dependency was added. With these updates, the **online** compatibility check passed, all 133 tests passed, audit remained zero, and the web export completed (331 modules). The gate was preserved.
 
 Remote Android build evidence will be recorded after its execution. Do not reuse the previous November artifact as evidence for these changed Android files.
 
