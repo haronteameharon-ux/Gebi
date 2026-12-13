@@ -1,5 +1,8 @@
 // Interface text is localizable. Commercial terms and institution rules come from the API.
 const en = {
+  recommended: 'Recommended for instant alerts', overlayGranted: 'Display over other apps allowed', overlayNotGranted: 'Display over other apps not allowed',
+  renewalRequired: 'Renew to keep hearing payments', renewalRequiredDetail: 'Your free trial or paid period has ended. Continue payment announcements for {price} per calendar month. Your account and local history remain available.',
+  
   loginTab: 'Sign in', registerTab: 'Create account', loginTitle: 'Welcome back', registerTitle: 'Create your account',
   loginDetail: 'Enter your mobile number to receive a secure sign-in code. New here? We will help you set up your account after verification.',
   registerDetail: 'Start with your name and Ethiopian mobile number. No bank login or password is needed.',
@@ -32,12 +35,12 @@ const en = {
   lessonPrivacy: 'Message matching happens on your phone. Gebi does not upload the complete message or access your bank account.',
   selectBanks: 'Choose your banks and wallets', selectBanksDetail: 'Only messages matching your selected, supported institutions will be considered.',
   bankPending: 'Message support is being prepared', noBanks: 'Bank support is being prepared. Please check again soon.',
-  enableAccess: 'Allow notification access', accessDetail: 'Android makes notifications available to Gebi, including in the background. Gebi filters selected sources on your phone and discards unrelated notifications.',
+  enableAccess: 'Allow notification access', accessDetail: 'Android notification access lets Gebi receive visible notification sender and text, including while other apps are open. Gebi filters only the bank sources you select on this phone to detect incoming payments, keeps matched receipt details locally, discards unrelated notifications, and does not upload raw messages. You can revoke access in Android Settings at any time.',
   accessConsent: 'I understand and want Gebi to process supported payment notifications.',
   openAccess: 'Open notification access', accessGranted: 'Access enabled', accessOff: 'Access not enabled',
   refreshPermissions: 'Check permission status', browserLimit: 'Message detection works in the Android app. This browser can manage your Gebi account and subscription.',
-  floatingAlerts: 'Show a floating payment alert', overlayDetail: 'Display a small, dismissible receipt above other apps. On recent Android versions a visible floating alert can also allow automatic speech in the background. This permission never reads other apps.',
-  overlayConsent: 'Allow Gebi to show a floating receipt when money arrives.', openOverlay: 'Allow display over other apps',
+  floatingAlerts: 'Display over other apps', overlayDetail: 'Recommended for immediate voice alerts while you use other apps. Gebi displays a small, dismissible alert when a supported payment arrives. Notification access reads the message; overlay permission only displays the alert and may allow background playback. Android can still restrict sound.',
+  overlayConsent: 'I want Gebi to display a floating payment alert and enable it after I grant Android permission.', openOverlay: 'Allow display over other apps',
   finishSetup: 'Open my dashboard', readyTitle: 'You are in control', readyDetail: 'Pause announcements any time. Change voice, quiet hours, and privacy in Settings. Voice testing is available there.',
   ready: 'Monitoring is ready', paused: 'Announcements paused', actionNeeded: 'Setup needs attention',
   listening: 'Listening for supported messages', greeting: 'Hello, {name}', today: 'Today', week: '7 days', month: '30 days', allTime: 'All time',

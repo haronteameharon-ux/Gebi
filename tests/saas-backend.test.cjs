@@ -11,7 +11,7 @@ const DAY = 86400000;
 const KEY = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
 const PRIVATE = KEY.privateKey.export({ type: 'pkcs8', format: 'pem' });
 const CONFIG = {
-  version: 'synthetic-rules-1', plan: { id: 'monthly', name: 'Gebi', trialDays: 15, amountMinor: 2000, currency: 'ETB', interval: 'month' },
+  version: 'synthetic-rules-1', plan: { id: 'monthly', name: 'Gebi', trialDays: 5, amountMinor: 2000, currency: 'ETB', interval: 'month' },
   banks: [{ id: 'testbank', name: 'Synthetic Test Bank', shortName: 'TEST', enabled: true }, { id: 'empty', name: 'Unconfigured Bank', shortName: 'NONE', enabled: true }],
   rules: [{ id: 'synthetic-credit', bankId: 'testbank', packageNames: ['com.synthetic.messages'], senderNames: ['TEST BANK'], creditTemplate: 'Received ETB {amount}. Reference {reference}.', enabled: true, currency: 'ETB' }],
   support: {}, offlineEntitlementHours: 24,
@@ -61,7 +61,7 @@ test('public catalog and plan are configured by server and never invent parser r
   const config = await app.request('/v1/app-config');
   assert.equal(config.status, 200);
   assert.equal(config.data.plan.amountMinor, 2000);
-  assert.equal(config.data.plan.trialDays, 15);
+  assert.equal(config.data.plan.trialDays, 5);
   assert.equal(config.data.otpDigits, 6);
   assert.equal(config.data.auth.configured, true);
   assert.deepEqual(config.data.banks.map((b) => b.configured), [true, false]);
@@ -88,11 +88,11 @@ test('name is persisted only after verification; later sign-in cannot silently r
   assert.equal((await app.request('/v1/me', 'GET', undefined, again.token)).data.profile.name, 'Edited Merchant');
 });
 
-test('trial lasts exactly fifteen days and login or deletion cannot restart it', async (t) => {
+test('trial lasts exactly five days and login or deletion cannot restart it', async (t) => {
   const app = await fixture(t);
   const first = await app.login();
   const trialEnd = Date.parse(first.subscription.trialEndsAt);
-  assert.equal(trialEnd - app.now(), 15 * DAY);
+  assert.equal(trialEnd - app.now(), 5 * DAY);
   await app.request('/v1/me', 'DELETE', undefined, first.token);
   app.advance(61000);
   const recreated = await app.login();
@@ -210,4 +210,18 @@ test('phone-only sign-in verifies ownership before creating a profile and preser
   assert.equal(returning.data.profile.id, verified.data.profile.id);
   assert.equal(returning.data.profile.name, 'New Merchant');
   assert.equal(returning.data.subscription.trialEndsAt, trialEnd);
+});
+
+test('message-service native sessions stay signed in beyond a week but remain revocable and bounded', async (t) => {
+  const app = await fixture(t, { env: { GEBI_SERVICE_MODE: 'messages' } });
+  const user = await app.login();
+  app.advance(10 * DAY);
+  assert.equal((await app.request('/v1/me', 'GET', undefined, user.token)).status, 200);
+  app.advance(10 * DAY);
+  assert.equal((await app.request('/v1/me', 'GET', undefined, user.token)).status, 200);
+  await app.request('/v1/auth/logout', 'POST', {}, user.token);
+  assert.equal((await app.request('/v1/me', 'GET', undefined, user.token)).status, 401);
+  const again = await app.login();
+  app.advance(30 * DAY);
+  assert.equal((await app.request('/v1/me', 'GET', undefined, again.token)).status, 401);
 });

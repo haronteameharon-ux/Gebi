@@ -4,7 +4,7 @@
 
 The service starts with CBE and telebirr in its configurable bank catalog. Customers choose which supported sources to monitor. Android processes matching incoming-payment notifications locally; no bank-account connection, banking password or bank PIN is requested. A detected message is labelled as a detection, not independently verified bank settlement.
 
-The plan is **15 days free, then 20 ETB per calendar month**, renewed manually through **direct telebirr merchant checkout**. The price, trial duration, bank catalog and message rules come from the server. There are no sample payments, constant login codes or simulated successful subscriptions in the app.
+The plan is **5 days free, then 20 ETB per calendar month**, renewed manually through **direct telebirr merchant checkout**. The price, trial duration, bank catalog and message rules come from the server. There are no sample payments, constant login codes or simulated successful subscriptions in the app.
 
 ## Open the app in a browser
 
@@ -75,7 +75,7 @@ For first-time server configuration, copy `server/.env.example` to `server/.env`
 1. Enter a name and Ethiopian phone number; verify a real **six-digit** SMS code.
 2. Start the server-managed trial and follow the short lessons and highlighted controls.
 3. Select supported banks, enable Android notification access, and allow Gebi to post its own alerts.
-4. Optionally allow floating alerts above other applications. Overlay permission displays alerts; it does not read messages.
+4. Grant optional **display over other apps** permission for the recommended floating alert. After explicit consent and Android permission, Gebi enables the setting. Notification access reads incoming notification text; overlay permission only displays alerts.
 5. Review locally detected payments and filtered totals. Configure voice, quiet hours, amount privacy and the voice test in **Settings**.
 6. Renew through telebirr when needed. Subscription activation follows a verified server-to-server payment query, never an SMS or a browser redirect.
 
@@ -125,3 +125,6 @@ The web export goes to `dist/`. Release verification is expected to reject missi
 | [SaasApp](src/ui/SaasApp.js), [useSaasService](src/ui/useSaasService.js) | Customer screens and authenticated state |
 | [messageCapture](src/messageCapture.js), [native Android capture](native/android/) | Permission bridge, local matching, history and speech |
 | [saas.cjs](server/saas.cjs), [telebirr.cjs](server/telebirr.cjs) | Trial/subscription ledger, signed device configuration and merchant payments |
+
+### Store distribution
+The existing direct APK is not a Play Store or App Store release. See [store readiness](docs/STORE_READINESS.md) for the platform-specific blockers. Five-day trials apply to new verified numbers; existing trial end dates are preserved. Native login persists across normal restarts, subject to the configured server session limits.

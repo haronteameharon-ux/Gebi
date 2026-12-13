@@ -1,9 +1,9 @@
 {
-  "version": "2026-12-message-service-1",
+  "version": "2026-12-message-service-2",
   "plan": {
     "id": "gebi-monthly",
     "name": "Gebi Monthly",
-    "trialDays": 15,
+    "trialDays": 5,
     "amountMinor": 2000,
     "currency": "ETB",
     "interval": "month"

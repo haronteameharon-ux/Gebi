@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { historyView, subscriptionView, receiptCsv, localDay, announcementReadiness } = require('../src/ui/saas-model.cjs');
+const { historyView, subscriptionView, receiptCsv, localDay, announcementReadiness, subscriptionPurchaseAvailable } = require('../src/ui/saas-model.cjs');
 
 const now = Date.parse('2026-12-12T22:00:00Z');
 const receipt = (extra = {}) => ({ id: 'receipt-1', bank: 'cbe', bankName: 'CBE', reference: 'ref-1',
@@ -78,4 +78,13 @@ test('announcement diagnostics identify real blockers rather than simulating pay
   assert.ok(announcementReadiness({ ...ready, settings: { ...ready.settings, voice: false } }).includes('monitoringVoiceOff'));
   assert.ok(announcementReadiness({ ...ready, capture: { ...ready.capture, voiceState: 'voice_unavailable' } }).includes('voiceMissing'));
   assert.ok(announcementReadiness({ ...ready, capture: { ...ready.capture, voiceState: 'tap_to_announce' } }).includes('monitoringTap'));
+});
+
+test('renewal actions require real direct billing and configured selected sources, not a store checkout', () => {
+  const config = { billing: { channel: 'direct', configured: true }, messageDetection: { configured: true },
+    banks: [{ id: 'cbe', enabled: true, configured: true }] };
+  assert.equal(subscriptionPurchaseAvailable(config, ['cbe']), true);
+  assert.equal(subscriptionPurchaseAvailable(config, []), false);
+  assert.equal(subscriptionPurchaseAvailable({ ...config, billing: { channel: 'play', configured: true } }, ['cbe']), false);
+  assert.equal(subscriptionPurchaseAvailable({ ...config, messageDetection: { configured: false } }, ['cbe']), false);
 });

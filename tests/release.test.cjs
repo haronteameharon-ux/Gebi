@@ -28,6 +28,7 @@ test('message release requires a real public entitlement key, no Firebase or pus
   assert.match(validateRelease({ ...env, GEBI_ENTITLEMENT_PUBLIC_KEY: '' }).join(), /RSA public key/);
   assert.match(validateRelease({ ...env, GEBI_ENTITLEMENT_PUBLIC_KEY: privateKey.export({ type: 'pkcs8', format: 'pem' }) }).join(), /never bundle a private/);
   assert.match(validateRelease({ ...env, GEBI_DISTRIBUTION_CHANNEL: 'play' }).join(), /Play release/);
+  assert.match(validateRelease({ ...env, EAS_BUILD_PLATFORM: 'ios' }).join(), /iOS release blocked/);
   assert.match(validateRelease({ ...env, GEBI_ENABLE_NOTIFICATION_CAPTURE: '0' }).join(), /capture must be enabled/);
   const weak = generateKeyPairSync('rsa', { modulusLength: 1024 }).publicKey.export({ type: 'spki', format: 'pem' });
   assert.match(validateRelease({ ...env, GEBI_ENTITLEMENT_PUBLIC_KEY: weak }).join(), /2048 bits/);

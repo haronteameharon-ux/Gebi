@@ -78,7 +78,7 @@ The adapter receives `Authorization: Bearer <OTP_PROVIDER_TOKEN>`. This is **Geb
 
 Codes expire after five minutes and are single-use. The service enforces five guesses per challenge, cumulative phone failure limits across resends, a one-minute resend interval, per-phone request limits and IP throttling. Six digits follow the current minimum in [NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html). There is no constant test code in application runtime.
 
-Successful verification returns a session token, profile, settings, subscription and onboarding/bank preferences. Native tokens use SecureStore; browser tokens remain in memory and disappear on reload. Default session limits are seven days idle and thirty days absolute. [Authentication implementation](../server/index.cjs), [client storage](../src/api.js).
+Successful verification returns a session token, profile, settings, subscription and onboarding/bank preferences. Native tokens use SecureStore; browser tokens remain in memory and disappear on reload. Message-service defaults are 30 days idle and 90 days absolute; legacy limits remain seven and thirty days. Existing session expiry timestamps are preserved. [Authentication implementation](../server/index.cjs), [client storage](../src/api.js).
 
 ## 4. Customer API
 
@@ -108,7 +108,7 @@ Authenticated routes use `Authorization: Bearer <session token>`. Public configu
 
 ## 5. Bank catalog and message templates
 
-Copy [service-config.example.json](../server/service-config.example.json) to a controlled configuration file. It supplies the 15-day trial, `amountMinor: 2000` (20 ETB), monthly interval, CBE/telebirr catalog, support-link fields and a 24-hour offline lease. **`rules: []` is deliberate.** There is no production sender/template catalog in the repository. Configuration is loaded at server startup; restart the API after a validated change and let devices fetch the new signed version.
+Copy [service-config.example.json](../server/service-config.example.json) to a controlled configuration file. It supplies the 5-day trial, `amountMinor: 2000` (20 ETB), monthly interval, CBE/telebirr catalog, support-link fields and a 24-hour offline lease. **`rules: []` is deliberate.** There is no production sender/template catalog in the repository. Configuration is loaded at server startup; restart the API after a validated change and let devices fetch the new signed version.
 
 A rule defines `id`, `bankId`, `enabled`, `currency: ETB`, `packageNames`, `senderNames`, `creditTemplate`, and optional `caseSensitive`. The server adds the catalog's `bankName`. A template is literal text containing exactly one `{amount}`, exactly one `{reference}`, and at most six bounded `{text}` slots. Adjacent/ambiguous slots and executable regular expressions are rejected. Current validation requires literal English incoming-credit wording and `ETB` or `birr`; non-English message grammars need explicit parser changes and fixtures. Interface/voice language choices do not establish support for every SMS language. [Server rule validation](../server/saas.cjs), [native parser](../native/android/GebiNotificationRules.kt).
 

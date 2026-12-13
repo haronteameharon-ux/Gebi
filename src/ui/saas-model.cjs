@@ -77,4 +77,12 @@ function announcementReadiness({ native = false, config, capture = {}, settings 
   return issues;
 }
 
-module.exports = { validReceipt, localDay, historyView, subscriptionView, receiptCsv, announcementReadiness };
+// The direct distribution channel uses telebirr. Store editions must not link
+// to an external checkout unless a separate compliant integration is approved.
+function subscriptionPurchaseAvailable(config, selectedBankIds = []) {
+  return !!(config?.billing?.configured && ['direct', 'web'].includes(config.billing.channel)
+    && config?.messageDetection?.configured && Array.isArray(selectedBankIds)
+    && Array.isArray(config.banks) && selectedBankIds.some((id) => config.banks.some((bank) => bank.id === id && bank.enabled && bank.configured)));
+}
+
+module.exports = { validReceipt, localDay, historyView, subscriptionView, receiptCsv, announcementReadiness, subscriptionPurchaseAvailable };

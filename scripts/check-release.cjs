@@ -55,6 +55,9 @@ function validateRelease(env, options = {}) {
       errors.push('Set EXPO_PUBLIC_EAS_PROJECT_ID to the configured Expo project UUID for native push.');
     }
   } else {
+    if (env.EAS_BUILD_PLATFORM === 'ios') {
+      errors.push('iOS release blocked: iPhone cannot monitor other apps’ bank notifications. A separate supported iOS product and App Store billing are required.');
+    }
     errors.push(...validateEntitlementKey(env.GEBI_ENTITLEMENT_PUBLIC_KEY));
     if (env.GEBI_ENABLE_NOTIFICATION_CAPTURE === '0') errors.push('Notification capture must be enabled for the Android message service.');
     if (!['direct', 'web'].includes(env.GEBI_DISTRIBUTION_CHANNEL || 'direct')) {

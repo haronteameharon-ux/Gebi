@@ -15,7 +15,7 @@ import {
 } from '../messageCapture';
 import { announce, testVoice, stopVoice, getVoiceState } from '../voice';
 const { phoneNumber, formatMoney } = require('../domain.cjs');
-const { historyView, subscriptionView, receiptCsv, announcementReadiness } = require('./saas-model.cjs');
+const { historyView, subscriptionView, receiptCsv, announcementReadiness, subscriptionPurchaseAvailable } = require('./saas-model.cjs');
 
 const Glyph = ({ name, size = 22, color = C.green }) => <Ionicons name={name} size={size} color={color} />;
 const Body = ({ children, muted = false, style }) => <Text style={[muted ? S.muted : S.body, style]}>{children}</Text>;
@@ -165,6 +165,8 @@ function Gebi() {
   const [bankSearch, setBankSearch] = useState('');
   const [accessConsent, setAccessConsent] = useState(false);
   const [overlayConsent, setOverlayConsent] = useState(false);
+  const overlayRequest = useRef(null);
+  const expiryPrompt = useRef(null);
   const [historyBank, setHistoryBank] = useState('all');
   const [historyDays, setHistoryDays] = useState(0);
   const [historySearch, setHistorySearch] = useState('');
@@ -201,6 +203,7 @@ function Gebi() {
   }), [service.receipts, historyDays, historyBank, historySearch, Math.floor(now / 60_000)]);
   const monitoringReady = captureAvailable && service.capture.active && subscription.accessAllowed && settings.enabled !== false;
   const configuredCount = (config?.banks || []).filter((bank) => bank.enabled && bank.configured).length;
+  const canPurchase = subscriptionPurchaseAvailable(config, account?.selectedBankIds);
   const announcementIssues = announcementReadiness({ native: captureAvailable, config, capture: service.capture, settings, subscription });
   const navigation = [
     { id: 'home', icon: 'grid-outline' }, { id: 'history', icon: 'receipt-outline' },
@@ -215,6 +218,7 @@ function Gebi() {
     void stopVoice();
     setInvoices([]); setSessions([]); setReceipt(null); setCheckout(null); setSheet(null);
     setAccessConsent(false); setOverlayConsent(false); setVoiceState(null);
+    overlayRequest.current = null; expiryPrompt.current = null;
     setHistorySearch(''); setHistoryBank('all'); setBankSearch(''); setToast('');
     if (!account) { setAuthMode('login'); setValidation(''); setChallenge(null); setCode(''); setFormName(''); setPhone(''); setAccepted(false); setGuide(-1); setRevisitLessons(false); }
   }, [account?.profile?.id]);
@@ -236,6 +240,25 @@ function Gebi() {
     });
     return () => handler.remove();
   }, [account?.profile?.id, checkout?.id, checkout?.status, service.busy]);
+
+  // The Settings screen returns asynchronously. Only a requested and explicitly
+  // consented permission grant enables the floating alert for this same account.
+  useEffect(() => {
+    const owner = account?.profile?.id;
+    if (!overlayConsent) { overlayRequest.current = null; return; }
+    if (!owner || overlayRequest.current !== owner || !service.capture.overlayGranted || pending) return;
+    overlayRequest.current = null;
+    if (!settings.overlay) void service.saveSettings({ overlay: true });
+  }, [account?.profile?.id, overlayConsent, service.capture.overlayGranted, pending, settings.overlay]);
+  // Prompt once per expiry boundary during a signed-in session. Never launch a
+  // payment automatically or invite payment for a service that is not configured.
+  useEffect(() => {
+    if (!account?.profile?.id || profileRequired || onboarding || pending || sheet || subscription.status !== 'expired' || !canPurchase) return;
+    const key = account.profile.id + ':' + subscription.accessUntil;
+    if (expiryPrompt.current === key) return;
+    expiryPrompt.current = key;
+    void openBilling();
+  }, [account?.profile?.id, profileRequired, onboarding, pending, sheet, subscription.status, subscription.accessUntil, canPurchase]);
 
   function dismissSheet() { setSheet(null); setValidation(''); }
   function showError(failure) { setToast(failure?.message || t('offline')); }
@@ -281,10 +304,23 @@ function Gebi() {
     return result;
   }
   async function permission(kind) {
+    if (pending || !captureAvailable) return;
     try {
-      await (kind === 'overlay' ? requestOverlayAccess() : requestNotificationAccess());
+      if (kind === 'overlay') {
+        if (!overlayConsent || !ownerRef.current) return;
+        overlayRequest.current = ownerRef.current;
+        if (service.capture.overlayGranted) {
+          overlayRequest.current = null;
+          if (!settings.overlay) await service.saveSettings({ overlay: true });
+          return;
+        }
+        await requestOverlayAccess();
+      } else {
+        if (!accessConsent) return;
+        await requestNotificationAccess();
+      }
       await service.refreshPermissions();
-    } catch (failure) { showError(failure); }
+    } catch (failure) { if (kind === 'overlay') overlayRequest.current = null; showError(failure); }
   }
   async function nextLesson() {
     if (lesson === 1) {
@@ -309,6 +345,7 @@ function Gebi() {
   }
   async function startCheckout() {
     const owner = ownerRef.current;
+    if (!canPurchase) return setToast(t('billingUnavailable'));
     const result = await service.checkout();
     if (result && ownerRef.current === owner) { setCheckout(result); await openUrl(result.checkoutUrl); }
   }
@@ -354,6 +391,7 @@ function Gebi() {
       </Card>
       <Card>
         <Heading small>{t('floatingAlerts')}</Heading><Body>{t('overlayDetail')}</Body>
+        <Badge warn={!service.capture.overlayGranted}>{t(service.capture.overlayGranted ? 'overlayGranted' : 'overlayNotGranted')}</Badge>
         <Check value={overlayConsent} onChange={setOverlayConsent}>{t('overlayConsent')}</Check>
         <Button secondary icon="layers-outline" disabled={!captureAvailable || !overlayConsent} onPress={() => permission('overlay')}>{t('openOverlay')}</Button>
         <Toggle title={t('floatingAlerts')} value={settings.overlay} disabled={pending || !service.capture.overlayGranted}
@@ -473,8 +511,8 @@ function Gebi() {
               try { await requestAlertPermission(); await service.refreshPermissions(); } catch (failure) { showError(failure); }
             }}>Allow Gebi alerts</Button>
           </>}</>}
-        {lesson === 3 && <><Badge>{t('optional')}</Badge><Body>{t('overlayDetail')}</Body>
-          {captureAvailable ? <><Check value={overlayConsent} onChange={setOverlayConsent}>{t('overlayConsent')}</Check>
+        {lesson === 3 && <><Badge>{t('recommended')}</Badge><Body>{t('overlayDetail')}</Body>
+          {captureAvailable ? <><Badge warn={!service.capture.overlayGranted}>{t(service.capture.overlayGranted ? 'overlayGranted' : 'overlayNotGranted')}</Badge><Check value={overlayConsent} onChange={setOverlayConsent}>{t('overlayConsent')}</Check>
             <Button disabled={!overlayConsent} icon="layers-outline" onPress={() => permission('overlay')}>{t('openOverlay')}</Button>
             <TextButton onPress={service.refreshPermissions}>{t('refreshPermissions')}</TextButton>
             <Toggle title={t('floatingAlerts')} value={settings.overlay} disabled={pending || !service.capture.overlayGranted} onChange={(overlay) => service.saveSettings({ overlay })} />
@@ -525,6 +563,10 @@ function Gebi() {
         <View style={S.line}/>
         <Toggle title={t('voice')} detail={t('voiceDetail')} icon="volume-high-outline" value={settings.voice} disabled={pending || !captureAvailable} onChange={(voice) => service.saveSettings({ voice })}/>
       </Card>
+      {subscription.status === 'expired' && <Card style={{ borderColor: '#E5AF58' }}>
+        <Heading small>{t('renewalRequired')}</Heading><Body>{t('renewalRequiredDetail', { price })}</Body>
+        {canPurchase ? <Button icon="wallet-outline" onPress={openBilling}>{t('renew')}</Button> : <Note warning>{t('billingUnavailable')}</Note>}
+      </Card>}
       <Pressable accessibilityRole="button" onPress={openBilling} style={[ui.subscriptionCard, !subscription.accessAllowed && { borderColor: '#E5AF58' }]}>
         <Glyph name={subscription.accessAllowed ? 'gift-outline' : 'time-outline'} /><View style={{ flex: 1, gap: 5 }}>
           <Text style={S.label}>{trialCaption}</Text><Body muted>{price} / {plan?.interval || 'month'}</Body></View><Glyph name="chevron-forward" size={18} />
@@ -655,8 +697,9 @@ function Gebi() {
       </>}
       {sheet === 'billing' && <>
         <Badge warn={!subscription.accessAllowed}>{trialCaption}</Badge><Text style={{ fontSize: 38, fontWeight: '800', color: C.green }}>{price}<Text style={{ fontSize: 16 }}> / {plan?.interval || 'month'}</Text></Text>
-        <Body>{t('freeTrial', { days: plan?.trialDays || 0 })}</Body><Body muted>{t('trialInfo')}</Body><Note>{t('noAutoCharge')}</Note>
-        {config?.billing?.configured && config?.messageDetection?.configured && (account?.selectedBankIds || []).some((id) => config.banks.some((bank) => bank.id === id && bank.enabled && bank.configured)) ? <>
+        {subscription.status === 'expired' ? <Note warning>{t('renewalRequiredDetail', { price })}</Note> : <Body>{t('freeTrial', { days: plan?.trialDays || 0 })}</Body>}
+        <Body muted>{t('trialInfo')}</Body><Note>{t('noAutoCharge')}</Note>
+        {canPurchase ? <>
           <Button icon="wallet-outline" busy={service.busy === 'checkout'} disabled={pending} onPress={startCheckout}>{t('pay', { price })}</Button>
           {checkout?.status === 'pending' && <><Button secondary icon="open-outline" onPress={() => openUrl(checkout.checkoutUrl)}>{t('continuePayment')}</Button>
             <Button secondary icon="refresh-outline" busy={service.busy === 'verifyPayment'} disabled={pending} onPress={() => checkPayment(checkout.id)}>{t('verifyPayment')}</Button></>}

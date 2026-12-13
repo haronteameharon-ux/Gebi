@@ -1,6 +1,6 @@
 # Release acceptance for the notification SaaS
 
-The current source implements name/phone verification, guided setup, selected-source Android notification capture, local history, a 15-day trial, and manual 20 ETB monthly renewal through direct telebirr. A source implementation is not a live-service or handset acceptance result. Keep exact tested commits, commands, workflow runs and remaining failures in [BUILD_STATUS.md](BUILD_STATUS.md); do not reuse evidence from an earlier bank-linking or SMS build as proof for the current module.
+The current source implements name/phone verification, guided setup, selected-source Android notification capture, local history, a 5-day trial, and manual 20 ETB monthly renewal through direct telebirr. A source implementation is not a live-service or handset acceptance result. Keep exact tested commits, commands, workflow runs and remaining failures in [BUILD_STATUS.md](BUILD_STATUS.md); do not reuse evidence from an earlier bank-linking or SMS build as proof for the current module.
 
 ## 1. Provision the real service
 
@@ -22,7 +22,7 @@ Verify that no source can be advertised as ready just because it appears in the 
 
 | Scenario | Required result |
 | --- | --- |
-| First verified signup | One 15-day trial, based on server time |
+| First verified signup | One 5-day trial, based on server time |
 | Sign out/in, restart server, delete/recreate same phone | Original trial eligibility preserved |
 | Successful authorized telebirr order | Exactly one paid calendar-month extension after authoritative verification |
 | Early renewal | Remaining trial/paid time preserved |

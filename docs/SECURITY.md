@@ -27,7 +27,7 @@ The API generates six random decimal digits and sends them through a configured 
 | IP verification requests | At most 60 per ten minutes |
 | General IP requests | 600 per minute by default, configurable within server bounds |
 | Authenticated requests | 300 per user per minute |
-| Session lifetime | Seven days idle and 30 days absolute by default; deployments can shorten both |
+| Session lifetime | Message service: 30 days idle and 90 days absolute; legacy: seven days idle and 30 days absolute; deployments can shorten both |
 
 Successful verification clears that phone's failed-guess counter. Guess counts and throttles persist across server restarts. General IP/user throttle keys are keyed hashes. Phone challenge/failure records contain the phone number and remain in the restricted server database.
 
@@ -69,7 +69,7 @@ Remote session revocation cannot immediately recall a cached offline lease. It t
 
 ## Trial identity and deletion
 
-The server example plan provides 15 trial days, then ETB 20 per calendar month. Trial time starts at first successful phone verification, using the server clock. Login, reinstall, deletion, and signup again for the same number do not reset it.
+The server example plan provides 5 trial days, then ETB 20 per calendar month. Trial time starts at first successful phone verification, using the server clock. Login, reinstall, deletion, and signup again for the same number do not reset it.
 
 `trial_claims` retains an HMAC-SHA256 identity derived from the normalized phone plus original trial dates. Keep the independent `TRIAL_IDENTITY_SECRET` stable. The tombstone has no raw phone column, but it is pseudonymous data: an operator with the secret can recompute it for a known number.
 

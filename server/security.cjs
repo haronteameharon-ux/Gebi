@@ -39,8 +39,12 @@ function loadConfig(env) {
   }
   config.messageService = env.GEBI_SERVICE_MODE === 'messages';
   config.production = env.NODE_ENV === 'production';
-  config.sessionIdleMs = parseInteger(env, 'SESSION_IDLE_SECONDS', 604800, 300, 604800) * 1000;
-  config.sessionAbsoluteMs = parseInteger(env, 'SESSION_ABSOLUTE_SECONDS', 2592000, 3600, 2592000) * 1000;
+  // Native message-service sessions persist in OS-backed secure storage. Bound both
+  // inactivity and total lifetime; never use an irrevocable, non-expiring bearer token.
+  const idleLimit = config.messageService ? 2592000 : 604800;
+  const absoluteLimit = config.messageService ? 7776000 : 2592000;
+  config.sessionIdleMs = parseInteger(env, 'SESSION_IDLE_SECONDS', idleLimit, 300, idleLimit) * 1000;
+  config.sessionAbsoluteMs = parseInteger(env, 'SESSION_ABSOLUTE_SECONDS', absoluteLimit, 3600, absoluteLimit) * 1000;
   if (config.sessionIdleMs > config.sessionAbsoluteMs) {
     throw new Error('Invalid configuration: SESSION_IDLE_SECONDS exceeds SESSION_ABSOLUTE_SECONDS');
   }
