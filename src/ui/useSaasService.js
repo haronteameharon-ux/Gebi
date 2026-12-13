@@ -153,7 +153,7 @@ export function useSaasService() {
   }, []);
 
   const sendCode = (name, phone) => perform('sendCode', () => request('/v1/auth/start', {
-    method: 'POST', body: { name: name.trim(), phone },
+    method: 'POST', body: { phone, ...(typeof name === 'string' && name.trim() ? { name: name.trim() } : {}) },
   }));
 
   const verifyCode = (challenge, code) => perform('verifyCode', async () => {

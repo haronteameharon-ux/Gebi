@@ -1,5 +1,14 @@
 // Interface text is localizable. Commercial terms and institution rules come from the API.
 const en = {
+  loginTab: 'Sign in', registerTab: 'Create account', loginTitle: 'Welcome back', registerTitle: 'Create your account',
+  loginDetail: 'Enter your mobile number to receive a secure sign-in code. New here? We will help you set up your account after verification.',
+  registerDetail: 'Start with your name and Ethiopian mobile number. No bank login or password is needed.',
+  namePlaceholder: 'Full name', phoneHint: 'Use a 09 or 07 number, or enter +251 followed by nine digits.',
+  alreadyAccount: 'Already have an account?', newAccount: 'New to Gebi?', secureAccess: 'Secure access',
+  connecting: 'Connecting securely…', benefitVoice: 'Hear incoming payments without checking your phone.',
+  codeTimeLeft: 'Code expires in {seconds} seconds.',
+  profileSetupTitle: 'Finish your profile', profileSetupDetail: 'Your phone is verified. Enter the name you want to use in Gebi.', phoneVerified: 'Phone verified',
+  monitoringSwitch: 'Payment monitoring', monitoringSwitchDetail: 'Listen for new supported payment messages on this phone.',
   home: 'Home', history: 'History', banks: 'Banks', settings: 'Settings',
   welcome: 'Know when money arrives.', welcomeDetail: 'Hear incoming bank and wallet messages on your Android phone. Keep serving your customers.',
   getStarted: 'Get started', signIn: 'Sign in to Gebi', name: 'Your name', phone: 'Phone number',
@@ -84,6 +93,9 @@ const en = {
   coachSettings: 'Settings contains the voice test, quiet hours, permissions, your subscription, and help.',
 };
 const am = {
+  loginTab: 'ግባ', registerTab: 'መለያ ፍጠር', loginTitle: 'እንኳን ደህና መጡ', registerTitle: 'መለያዎን ይፍጠሩ',
+  namePlaceholder: 'ሙሉ ስም', alreadyAccount: 'መለያ አለዎት?', newAccount: 'ለገቢ አዲስ ነዎት?',
+  secureAccess: 'ደህንነቱ የተጠበቀ መግቢያ', profileSetupTitle: 'መለያዎን ያጠናቅቁ', phoneVerified: 'ስልክ ቁጥር ተረጋግጧል', monitoringSwitch: 'የክፍያ ክትትል',
   home: 'መነሻ', history: 'ታሪክ', banks: 'ባንኮች', settings: 'ቅንብሮች',
   welcome: 'ገንዘብ ሲገባ ይወቁ።', getStarted: 'ይጀምሩ', signIn: 'ወደ ገቢ ይግቡ',
   name: 'ስምዎ', phone: 'ስልክ ቁጥር', sendCode: 'የማረጋገጫ ኮድ ላክ', verify: 'አረጋግጥና ቀጥል',
@@ -104,6 +116,9 @@ const am = {
   contactSupport: 'ድጋፍ ያግኙ', signOut: 'ውጣ', deleteAccount: 'የገቢ መለያዬን ሰርዝ', terms: 'ውሎች', privacy: 'ግላዊነት',
 };
 const ti = {
+  loginTab: 'እቶ', registerTab: 'መለያ ፍጠር', loginTitle: 'እንኳዕ ብደሓን መጻእኩም', registerTitle: 'መለያኹም ፍጠሩ',
+  namePlaceholder: 'ምሉእ ስም', alreadyAccount: 'መለያ ኣለኩም?', newAccount: 'ንገቢ ሓድሽ ዲኹም?',
+  secureAccess: 'ውሑስ መእተዊ', profileSetupTitle: 'መለያኹም ኣተማምኡ', phoneVerified: 'ቁጽሪ ስልኪ ተረጋጊጹ', monitoringSwitch: 'ክትትል ክፍሊት',
   home: 'መበገሲ', history: 'ታሪኽ', banks: 'ባንክታት', settings: 'ቅጥዕታት',
   welcome: 'ገንዘብ ክኣቱ ከሎ ይፍለጡ።', signIn: 'ናብ ገቢ እተዉ', name: 'ስምኩም', phone: 'ቁጽሪ ስልኪ',
   sendCode: 'መረጋገጺ ኮድ ስደድ', verify: 'ኣረጋግጽን ቀጽልን', code: 'መረጋገጺ ኮድ',

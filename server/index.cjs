@@ -380,9 +380,8 @@ function createGebiServer({ env = process.env, fetchImpl = globalThis.fetch, clo
     requireValue(typeof name === 'string' && name.trim().length <= 60
       && (data.name === undefined || name.trim().length > 0)
       && !/[\u0000-\u001f\u007f]/.test(name), 'Enter a valid name');
-    if (config.messageService && !one('SELECT 1 FROM users WHERE phone = ?', phone)) {
-      requireValue(name.trim().length > 0, 'Enter your name to create your account');
-    }
+    // Do not disclose account existence before phone ownership is verified.
+    // New phone-only users complete their name after OTP; returning users keep their profile.
     requireConfigured('OTP_SECRET', 'OTP_PROVIDER_URL', 'OTP_PROVIDER_TOKEN');
     otpUrl();
     const now = clock();

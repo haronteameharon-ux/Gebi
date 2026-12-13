@@ -188,3 +188,26 @@ test('operator rules use bounded literal templates rather than arbitrary regular
   fs.writeFileSync(file, JSON.stringify(CONFIG));
   assert.equal(loadServiceConfig({ GEBI_SERVICE_CONFIG_FILE: file }).rules.length, 1);
 });
+
+test('phone-only sign-in verifies ownership before creating a profile and preserves trial on return', async (t) => {
+  const app = await fixture(t);
+  const phone = '+251912345678';
+  const initial = await app.request('/v1/auth/start', 'POST', { phone });
+  assert.equal(initial.status, 200);
+  assert.deepEqual(Object.keys(initial.data).sort(), ['challenge', 'expiresIn']);
+  assert.equal(app.db.prepare('SELECT COUNT(*) n FROM users').get().n, 0);
+  const verified = await app.request('/v1/auth/verify', 'POST', { challenge: initial.data.challenge, code: app.codes.at(-1).code });
+  assert.equal(verified.status, 200);
+  assert.equal(verified.data.profile.name, '');
+  const trialEnd = verified.data.subscription.trialEndsAt;
+  assert.equal((await app.request('/v1/me', 'PATCH', { name: 'New Merchant' }, verified.data.token)).status, 200);
+  app.advance(61000);
+  const again = await app.request('/v1/auth/start', 'POST', { phone });
+  assert.equal(again.status, initial.status);
+  assert.deepEqual(Object.keys(again.data).sort(), Object.keys(initial.data).sort());
+  const returning = await app.request('/v1/auth/verify', 'POST', { challenge: again.data.challenge, code: app.codes.at(-1).code });
+  assert.equal(returning.status, 200);
+  assert.equal(returning.data.profile.id, verified.data.profile.id);
+  assert.equal(returning.data.profile.name, 'New Merchant');
+  assert.equal(returning.data.subscription.trialEndsAt, trialEnd);
+});

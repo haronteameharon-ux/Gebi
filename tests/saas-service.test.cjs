@@ -213,3 +213,14 @@ test('402 during signed device configuration pauses capture without signing the 
   assert.equal(h.api.account.profile.id, 'user-a');
   assert.equal(h.api.capture.active, false);
 });
+
+test('returning users send phone only while registration includes a trimmed name', async (t) => {
+  const h = harness({ token: null }); t.after(h.close); await h.flush();
+  await h.api.sendCode(undefined, '+251912345678'); await h.flush();
+  let call = h.requests.filter((r) => r.route === '/v1/auth/start').at(-1);
+  assert.equal(call.args.body.phone, '+251912345678');
+  assert.equal(Object.hasOwn(call.args.body, 'name'), false);
+  await h.api.sendCode('  New Merchant  ', '+251912345679'); await h.flush();
+  call = h.requests.filter((r) => r.route === '/v1/auth/start').at(-1);
+  assert.equal(call.args.body.name, 'New Merchant');
+});
