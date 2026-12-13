@@ -76,10 +76,21 @@ internal object CaptureAlerts {
     val bank = event.optString("bankName", "Bank")
     val detail = if (settings.optBoolean("hideAmount", true)) "A bank message was detected."
       else BigDecimal.valueOf(event.getLong("amountMinor"), 2).toPlainString() + " ETB · " + bank
-    val text = if (tapToAnnounce) "$detail Open Gebi and tap Replay to hear it." else detail
+    val text = if (tapToAnnounce) "$detail Tap Read aloud to hear it." else detail
     val notification = builder(context, CHANNEL).setContentTitle("Detected from a bank message")
-      .setContentText(text).setStyle(Notification.BigTextStyle().bigText(text)).setAutoCancel(true).build()
-    manager(context).notify(event.getString("id").hashCode(), notification)
+      .setContentText(text).setStyle(Notification.BigTextStyle().bigText(text)).setAutoCancel(true)
+    if (tapToAnnounce) {
+      val id = event.getString("id")
+      // Immutable, explicit action to the non-exported playback service. No amount or message
+      // is trusted from the intent; playback rechecks local ownership, entitlement and preferences.
+      val intent = Intent(context, GebiAnnouncementService::class.java)
+        .setData(android.net.Uri.parse("gebi://announcement/$id")).putExtra("eventId", id)
+      val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+      val action = if (Build.VERSION.SDK_INT >= 26) PendingIntent.getForegroundService(context, id.hashCode(), intent, flags)
+        else PendingIntent.getService(context, id.hashCode(), intent, flags)
+      notification.addAction(Notification.Action.Builder(android.R.drawable.ic_media_play, "Read aloud", action).build())
+    }
+    manager(context).notify(event.getString("id").hashCode(), notification.build())
   }
 }
 

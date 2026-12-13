@@ -11,7 +11,7 @@ const pemPublic = (pair) => pair.publicKey.export({ type: 'spki', format: 'pem' 
 const DAY = 86400000;
 function spSigned(value) { const payload = { ...value, sign_type: 'SHA256WithRSA' }; return { ...payload, sign: sign(payload, platform.privateKey) }; }
 async function fixture(t, options = {}) {
-  let now = Date.UTC(2027, 0, 16, 12); // Trial ends January31: renewal must clamp to February28.
+  let now = Date.UTC(2027, 0, 26, 12); // Five-day trial ends January31: renewal must clamp to February28.
   const codes = [];
   const orders = new Map();
   let providerPaid = false;

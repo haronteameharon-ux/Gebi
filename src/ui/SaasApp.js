@@ -15,7 +15,7 @@ import {
 } from '../messageCapture';
 import { announce, testVoice, stopVoice, getVoiceState } from '../voice';
 const { phoneNumber, formatMoney } = require('../domain.cjs');
-const { historyView, subscriptionView, receiptCsv } = require('./saas-model.cjs');
+const { historyView, subscriptionView, receiptCsv, announcementReadiness, subscriptionPurchaseAvailable } = require('./saas-model.cjs');
 
 const Glyph = ({ name, size = 22, color = C.green }) => <Ionicons name={name} size={size} color={color} />;
 const Body = ({ children, muted = false, style }) => <Text style={[muted ? S.muted : S.body, style]}>{children}</Text>;
@@ -49,9 +49,12 @@ function Note({ children, icon = 'information-circle-outline', warning = false }
     <Body muted style={{ flex: 1, color: warning ? C.warn : C.muted }}>{children}</Body>
   </View>;
 }
-function Field({ label, error, ...props }) {
+function Field({ label, error, hint, inputStyle, onFocus, onBlur, ...props }) {
+  const [focused, setFocused] = useState(false);
   return <View style={{ gap: 7 }}><Text style={S.label}>{label}</Text>
-    <TextInput accessibilityLabel={label} placeholderTextColor="#8A9997" style={[S.input, error && { borderColor: C.danger }]} {...props} />
+    <TextInput accessibilityLabel={label} placeholderTextColor="#738780" style={[S.input, focused && ui.focusedInput, error && { borderColor: C.danger }, inputStyle]}
+      onFocus={(event) => { setFocused(true); onFocus?.(event); }} onBlur={(event) => { setFocused(false); onBlur?.(event); }} {...props}/>
+    {hint ? <Body muted style={{ fontSize: 12 }}>{hint}</Body> : null}
   </View>;
 }
 function Check({ value, onChange, children, disabled }) {
@@ -145,6 +148,7 @@ function Gebi() {
   const [language, setLanguage] = useState('en');
   const [tab, setTab] = useState('home');
   const [sheet, setSheet] = useState(null);
+  const [authMode, setAuthMode] = useState('login');
   const [formName, setFormName] = useState('');
   const [phone, setPhone] = useState('');
   const [code, setCode] = useState('');
@@ -161,6 +165,8 @@ function Gebi() {
   const [bankSearch, setBankSearch] = useState('');
   const [accessConsent, setAccessConsent] = useState(false);
   const [overlayConsent, setOverlayConsent] = useState(false);
+  const overlayRequest = useRef(null);
+  const expiryPrompt = useRef(null);
   const [historyBank, setHistoryBank] = useState('all');
   const [historyDays, setHistoryDays] = useState(0);
   const [historySearch, setHistorySearch] = useState('');
@@ -181,6 +187,12 @@ function Gebi() {
   const t = (key, values) => copy(language, key, values);
   const subscription = subscriptionView(account?.subscription, service.subscriptionReceivedAt, now);
   const pending = !!service.busy;
+  const profileRequired = !!account && !account.profile?.name?.trim();
+  const authConfigured = service.apiReady && !!config && config.auth?.configured === true;
+  const otpDigits = config?.otpDigits || 6;
+  const expiresAt = sentAt + (challenge?.expiresIn || 300) * 1000;
+  const codeExpired = !!challenge && now >= expiresAt;
+  const resendSeconds = Math.max(0, Math.ceil((sentAt + 60_000 - now) / 1000));
   const onboarding = !!account && (!account.onboardingCompleted || revisitLessons);
   const trialCaption = subscription.status === 'trial'
     ? t('trialLeft', { days: subscription.daysLeft })
@@ -191,6 +203,8 @@ function Gebi() {
   }), [service.receipts, historyDays, historyBank, historySearch, Math.floor(now / 60_000)]);
   const monitoringReady = captureAvailable && service.capture.active && subscription.accessAllowed && settings.enabled !== false;
   const configuredCount = (config?.banks || []).filter((bank) => bank.enabled && bank.configured).length;
+  const canPurchase = subscriptionPurchaseAvailable(config, account?.selectedBankIds);
+  const announcementIssues = announcementReadiness({ native: captureAvailable, config, capture: service.capture, settings, subscription });
   const navigation = [
     { id: 'home', icon: 'grid-outline' }, { id: 'history', icon: 'receipt-outline' },
     { id: 'banks', icon: 'business-outline' }, { id: 'settings', icon: 'settings-outline' },
@@ -204,8 +218,9 @@ function Gebi() {
     void stopVoice();
     setInvoices([]); setSessions([]); setReceipt(null); setCheckout(null); setSheet(null);
     setAccessConsent(false); setOverlayConsent(false); setVoiceState(null);
+    overlayRequest.current = null; expiryPrompt.current = null;
     setHistorySearch(''); setHistoryBank('all'); setBankSearch(''); setToast('');
-    if (!account) { setChallenge(null); setCode(''); setFormName(''); setPhone(''); setAccepted(false); setGuide(-1); setRevisitLessons(false); }
+    if (!account) { setAuthMode('login'); setValidation(''); setChallenge(null); setCode(''); setFormName(''); setPhone(''); setAccepted(false); setGuide(-1); setRevisitLessons(false); }
   }, [account?.profile?.id]);
   useEffect(() => {
     if (tab === 'settings' && account) void getVoiceState(settings).then(setVoiceState);
@@ -226,6 +241,25 @@ function Gebi() {
     return () => handler.remove();
   }, [account?.profile?.id, checkout?.id, checkout?.status, service.busy]);
 
+  // The Settings screen returns asynchronously. Only a requested and explicitly
+  // consented permission grant enables the floating alert for this same account.
+  useEffect(() => {
+    const owner = account?.profile?.id;
+    if (!overlayConsent) { overlayRequest.current = null; return; }
+    if (!owner || overlayRequest.current !== owner || !service.capture.overlayGranted || pending) return;
+    overlayRequest.current = null;
+    if (!settings.overlay) void service.saveSettings({ overlay: true });
+  }, [account?.profile?.id, overlayConsent, service.capture.overlayGranted, pending, settings.overlay]);
+  // Prompt once per expiry boundary during a signed-in session. Never launch a
+  // payment automatically or invite payment for a service that is not configured.
+  useEffect(() => {
+    if (!account?.profile?.id || profileRequired || onboarding || pending || sheet || subscription.status !== 'expired' || !canPurchase) return;
+    const key = account.profile.id + ':' + subscription.accessUntil;
+    if (expiryPrompt.current === key) return;
+    expiryPrompt.current = key;
+    void openBilling();
+  }, [account?.profile?.id, profileRequired, onboarding, pending, sheet, subscription.status, subscription.accessUntil, canPurchase]);
+
   function dismissSheet() { setSheet(null); setValidation(''); }
   function showError(failure) { setToast(failure?.message || t('offline')); }
   async function openUrl(url) {
@@ -236,20 +270,33 @@ function Gebi() {
       await Linking.openURL(url);
     } catch (failure) { showError(failure); }
   }
+  function changeAuthMode(mode) {
+    setAuthMode(mode); setFormName(''); setChallenge(null); setCode(''); setAccepted(false);
+    setValidation(''); service.clearError();
+  }
+  function editPhone() {
+    setChallenge(null); setCode(''); setValidation(''); service.clearError();
+  }
   async function sendCode() {
+    if (pending || service.loading || !authConfigured || (challenge && resendSeconds > 0)) return;
     setValidation('');
-    if (!formName.trim() || formName.trim().length > 60) return setValidation(t('nameRequired'));
-    if (!phoneNumber(phone)) return setValidation(t('phoneInvalid'));
+    const normalized = phoneNumber(phone);
+    if (!normalized) return setValidation(t('phoneInvalid'));
+    if (authMode === 'register' && (!formName.trim() || formName.trim().length > 60)) return setValidation(t('nameRequired'));
     if (!accepted) return setValidation(t('termsRequired'));
-    const result = await service.sendCode(formName, phoneNumber(phone));
-    if (result) { setChallenge(result); setSentAt(Date.now()); setCode(''); }
+    const result = await service.sendCode(authMode === 'register' ? formName : undefined, normalized);
+    if (result?.challenge) { setChallenge(result); setSentAt(Date.now()); setCode(''); }
   }
   async function verify() {
+    if (pending || !challenge) return;
     setValidation('');
-    const digits = config?.otpDigits || 6;
-    if (!new RegExp('^[0-9]{' + digits + '}$').test(code)) return setValidation(t('codeInvalid', { digits }));
+    if (codeExpired) return setValidation(t('codeExpired'));
+    if (!new RegExp('^[0-9]{' + otpDigits + '}$').test(code)) return setValidation(t('codeInvalid', { digits: otpDigits }));
     const result = await service.verifyCode(challenge.challenge, code);
     if (result) { setChallenge(null); setCode(''); setLesson(0); setTab('home'); }
+  }
+  function playVoiceTest() {
+    if (testVoice(settings, showError)) setToast(t('voiceTesting'));
   }
   async function saveBanks() {
     const result = await service.saveBanks(bankSelection);
@@ -257,10 +304,23 @@ function Gebi() {
     return result;
   }
   async function permission(kind) {
+    if (pending || !captureAvailable) return;
     try {
-      await (kind === 'overlay' ? requestOverlayAccess() : requestNotificationAccess());
+      if (kind === 'overlay') {
+        if (!overlayConsent || !ownerRef.current) return;
+        overlayRequest.current = ownerRef.current;
+        if (service.capture.overlayGranted) {
+          overlayRequest.current = null;
+          if (!settings.overlay) await service.saveSettings({ overlay: true });
+          return;
+        }
+        await requestOverlayAccess();
+      } else {
+        if (!accessConsent) return;
+        await requestNotificationAccess();
+      }
       await service.refreshPermissions();
-    } catch (failure) { showError(failure); }
+    } catch (failure) { if (kind === 'overlay') overlayRequest.current = null; showError(failure); }
   }
   async function nextLesson() {
     if (lesson === 1) {
@@ -269,7 +329,7 @@ function Gebi() {
     }
     if (lesson < 4) { setLesson(lesson + 1); return; }
     const result = await service.finishOnboarding();
-    if (result) { setRevisitLessons(false); setGuide(0); setTab('home'); }
+    if (result) { setRevisitLessons(false); setGuide(-1); setTab('home'); }
   }
   async function openBilling() {
     const owner = ownerRef.current;
@@ -285,6 +345,7 @@ function Gebi() {
   }
   async function startCheckout() {
     const owner = ownerRef.current;
+    if (!canPurchase) return setToast(t('billingUnavailable'));
     const result = await service.checkout();
     if (result && ownerRef.current === owner) { setCheckout(result); await openUrl(result.checkoutUrl); }
   }
@@ -312,7 +373,7 @@ function Gebi() {
   }
   function renderPermissionCards() {
     return <View style={{ gap: 16 }}>
-      {!captureAvailable && <Note>{t('browserLimit')}</Note>}
+      {announcementIssues.map((key) => <Note key={key} warning>{t(key)}</Note>)}
       {captureAvailable && <Note>{t('dailyRefresh')}{service.capture.configExpiresAt ? ' ' + t('monitoringUntil', { date: new Date(service.capture.configExpiresAt).toLocaleString() }) : ''}</Note>}
       <Card>
         <View style={S.between}><Heading small>{t('enableAccess')}</Heading><Glyph name={service.capture.notificationAccess ? 'checkmark-circle' : 'notifications-outline'} /></View>
@@ -330,6 +391,7 @@ function Gebi() {
       </Card>
       <Card>
         <Heading small>{t('floatingAlerts')}</Heading><Body>{t('overlayDetail')}</Body>
+        <Badge warn={!service.capture.overlayGranted}>{t(service.capture.overlayGranted ? 'overlayGranted' : 'overlayNotGranted')}</Badge>
         <Check value={overlayConsent} onChange={setOverlayConsent}>{t('overlayConsent')}</Check>
         <Button secondary icon="layers-outline" disabled={!captureAvailable || !overlayConsent} onPress={() => permission('overlay')}>{t('openOverlay')}</Button>
         <Toggle title={t('floatingAlerts')} value={settings.overlay} disabled={pending || !service.capture.overlayGranted}
@@ -347,56 +409,81 @@ function Gebi() {
       : service.error.message : '';
 
   function authScreen() {
-    return <View style={[ui.authLayout, desktop && { flexDirection: 'row', gap: 65 }]}>
-      <View style={[ui.authIntro, desktop && { flex: 1 }]}><Badge>ገቢ · YOUR MONEY, HEARD</Badge>
-        <Text style={[ui.authTitle, !desktop && { fontSize: 36 }]}>{t('welcome')}</Text>
-        <Body muted style={{ fontSize: 18, lineHeight: 29 }}>{t('welcomeDetail')}</Body>
-        <View style={ui.authIllustration}>
-          <View style={ui.soundMark}><Glyph name="volume-high-outline" color={C.white} size={44} /></View>
-          <View style={{ gap: 12, flex: 1 }}><View style={{ backgroundColor: '#CDE8DA', width: '85%', height: 9, borderRadius: 10 }} />
-            <View style={{ backgroundColor: '#E4F0E9', width: '62%', height: 9, borderRadius: 10 }} />
-            <Text style={{ color: C.green, fontSize: 12, fontWeight: '700' }}>{(config?.banks || []).filter((bank) => bank.enabled).map((bank) => bank.shortName || bank.name).join(' · ') || 'PAYMENT ANNOUNCEMENTS'}</Text>
-          </View>
+    const register = authMode === 'register';
+    const unavailable = !service.loading && !authConfigured;
+    return <View style={[ui.authLayout, desktop && { flexDirection: 'row', gap: 42 }]}>
+      {desktop && <View style={ui.authIntro}>
+        <View style={ui.brandFeature}>
+          <View style={ui.brandOrb}><Glyph name="volume-high-outline" color="white" size={34}/></View>
+          <Text style={ui.brandKicker}>ገቢ · YOUR MONEY, HEARD</Text>
+          <Text style={ui.brandTitle}>{t('welcome')}</Text>
+          <View style={ui.waveform} importantForAccessibility="no-hide-descendants">{[12, 25, 40, 25, 16, 32, 13].map((h, i) => <View key={i} style={{ width: 5, height: h, borderRadius: 4, backgroundColor: '#B4EBD0' }}/>)}</View>
         </View>
-        <View style={[S.row, { alignItems: 'flex-start' }]}><Glyph name="shield-checkmark-outline" /><Body muted style={{ flex: 1 }}>{t('noBankLogin')}</Body></View>
-        {plan && <View style={{ gap: 6 }}><Text style={[S.h2, { color: C.green }]}>{t('freeTrial', { days: plan.trialDays })}</Text>
-          <Body muted>{t('perMonth', { price })}</Body><Body muted>{t('noAutoCharge')}</Body></View>}
-      </View>
-      <Card style={[{ width: '100%', maxWidth: 440, padding: desktop ? 30 : 22 }, desktop && { alignSelf: 'flex-start' }]}>
-        {service.loading ? <View style={S.empty}><ActivityIndicator color={C.green} size="large" /><Body>{t('busy')}</Body></View>
-          : !service.apiReady || !config ? <><Glyph name="cloud-offline-outline" size={36} /><Heading small>{t('serviceUnavailable')}</Heading>
-            <Body muted>{t('serviceUnavailableDetail')}</Body><Button onPress={service.refresh} busy={pending} icon="refresh-outline">{t('retry')}</Button></>
-          : challenge ? <>
-            <View style={ui.rowIcon}><Glyph name="chatbubble-ellipses-outline" size={25} /></View>
-            <Heading small>{t('checkPhone')}</Heading>
-            <Body muted>{t('codeSent', { digits: config.otpDigits, phone: phoneNumber(phone) })}</Body>
-            <Field label={t('code')} value={code} onChangeText={(value) => setCode(value.replace(/\D/g, '').slice(0, config.otpDigits))}
-              keyboardType="number-pad" textContentType="oneTimeCode" autoComplete="one-time-code" maxLength={config.otpDigits}
-              onSubmitEditing={verify} autoFocus />
-            {now - sentAt >= (challenge.expiresIn || 300) * 1000 && <Note warning>{t('codeExpired')}</Note>}
-            <Button onPress={verify} busy={service.busy === 'verifyCode'} disabled={pending || code.length !== config.otpDigits} icon="checkmark-circle-outline">{t('verify')}</Button>
-            <TextButton disabled={pending || now - sentAt < 60_000} onPress={sendCode}>
-              {now - sentAt < 60_000 ? t('resendWait', { seconds: Math.max(0, Math.ceil((60_000 - now + sentAt) / 1000)) }) : t('resend')}
-            </TextButton>
-            <TextButton disabled={pending} onPress={() => { setChallenge(null); setCode(''); service.clearError(); }}>{t('changePhone')}</TextButton>
+        <Body muted style={{ fontSize: 17, lineHeight: 27 }}>{t('welcomeDetail')}</Body>
+        {[[ 'volume-high-outline', 'benefitVoice' ], [ 'shield-checkmark-outline', 'noBankLogin' ], [ 'phone-portrait-outline', 'lessonPrivacy' ]].map(([icon, key]) => <View key={key} style={S.row}><View style={ui.rowIcon}><Glyph name={icon}/></View><Body style={{ flex: 1 }}>{t(key)}</Body></View>)}
+        {plan && <View style={ui.planSummary}><Glyph name="gift-outline"/><View style={{ flex: 1, gap: 4 }}><Text style={S.label}>{t('freeTrial', { days: plan.trialDays })}</Text><Body muted>{t('perMonth', { price })} · {t('noAutoCharge')}</Body></View></View>}
+      </View>}
+      <View style={[ui.authForm, desktop && { maxWidth: 460 }]}>
+        {!desktop && !challenge && <View style={ui.mobileBrand}><View style={ui.brandOrb}><Glyph name="volume-high-outline" color="white" size={27}/></View><View style={{ flex: 1, gap: 4 }}><Text style={ui.mobileBrandTitle}>{t('welcome')}</Text><Text style={ui.mobileBrandText}>{t('benefitVoice')}</Text></View></View>}
+        <Card style={[ui.authCard, !desktop && { padding: 19 }]}>
+          {!challenge && <View style={ui.authTabs}>
+            {[['login', 'loginTab'], ['register', 'registerTab']].map(([mode, label]) =>
+              <Pressable key={mode} accessibilityRole="tab" accessibilityState={{ selected: authMode === mode, disabled: pending }}
+                disabled={pending} onPress={() => { if (authMode !== mode) changeAuthMode(mode); }}
+                style={[ui.authTab, authMode === mode && ui.authTabActive]}>
+                <Text style={[S.label, { fontSize: 14, textAlign: 'center' }, authMode === mode && { color: C.green, fontWeight: '800' }]}>{t(label)}</Text>
+              </Pressable>)}
+          </View>}
+          {challenge ? <>
+            <TextButton disabled={pending} onPress={editPhone}>{'‹  ' + t('changePhone')}</TextButton>
+            <View style={ui.authIcon}><Glyph name="chatbubble-ellipses-outline" size={28}/></View>
+            <Text style={ui.formTitle}>{t('checkPhone')}</Text>
+            <Body muted>{t('codeSent', { digits: otpDigits, phone: phoneNumber(phone) })}</Body>
+            <Field label={t('code')} value={code} onChangeText={(value) => { setCode(value.replace(/\D/g, '').slice(0, otpDigits)); setValidation(''); service.clearError(); }}
+              keyboardType="number-pad" textContentType="oneTimeCode" autoComplete={Platform.OS === 'android' ? 'sms-otp' : 'one-time-code'} maxLength={otpDigits}
+              inputStyle={ui.codeInput} placeholder={'0'.repeat(otpDigits)} onSubmitEditing={verify} autoFocus editable={!pending && !codeExpired}/>
+            {codeExpired ? <Note warning>{t('codeExpired')}</Note> : <Body muted>{t('codeTimeLeft', { seconds: Math.max(0, Math.ceil((expiresAt - now) / 1000)) })}</Body>}
+            {validation ? <Text accessibilityRole="alert" style={S.error}>{validation}</Text> : null}
+            {failureText ? <Text accessibilityRole="alert" style={S.error}>{failureText}</Text> : null}
+            <Button onPress={verify} busy={service.busy === 'verifyCode'} disabled={pending || codeExpired || code.length !== otpDigits} icon="checkmark-circle-outline">{t('verify')}</Button>
+            <TextButton disabled={pending || resendSeconds > 0 || !authConfigured} onPress={sendCode}>{resendSeconds > 0 ? t('resendWait', { seconds: resendSeconds }) : t('resend')}</TextButton>
           </> : <>
-            <Heading small>{t('signIn')}</Heading><Body muted>{t('noBankLogin')}</Body>
-            <Field label={t('name')} value={formName} onChangeText={setFormName} autoComplete="name" maxLength={60} placeholder="Your full name" />
-            <Field label={t('phone')} value={phone} onChangeText={setPhone} keyboardType="phone-pad" autoComplete="tel" maxLength={24} placeholder="+251 9…" onSubmitEditing={sendCode} />
-            <Body muted>{t('signupPrivacy')}</Body>
-            <Check value={accepted} onChange={setAccepted}>{t('termsAgreement')}</Check>
-            <View style={[S.row, { flexWrap: 'wrap' }]}>
+            <View style={{ gap: 5 }}><Text style={ui.formTitle}>{t(register ? 'registerTitle' : 'loginTitle')}</Text><Body muted>{t(register ? 'registerDetail' : 'loginDetail')}</Body></View>
+            {register && <Field label={t('name')} value={formName} onChangeText={(value) => { setFormName(value); setValidation(''); }} autoComplete="name" maxLength={60} placeholder={t('namePlaceholder')} editable={!pending}/>}
+            <Field label={t('phone')} value={phone} onChangeText={(value) => { setPhone(value); setValidation(''); service.clearError(); }} keyboardType="phone-pad" autoComplete="tel" maxLength={24} placeholder="09 12 34 56 78" hint={t('phoneHint')} editable={!pending} onSubmitEditing={sendCode}/>
+            <Check value={accepted} onChange={setAccepted} disabled={pending}>{t('termsAgreement')}</Check>
+            <Body muted style={{ fontSize: 12, lineHeight: 19 }}>{t('signupPrivacy')}</Body>
+            {(config?.support?.termsUrl || config?.support?.privacyUrl) && <View style={[S.row, { flexWrap: 'wrap' }]}>
               {config.support?.termsUrl && <TextButton onPress={() => openUrl(config.support.termsUrl)}>{t('terms')}</TextButton>}
               {config.support?.privacyUrl && <TextButton onPress={() => openUrl(config.support.privacyUrl)}>{t('privacy')}</TextButton>}
-            </View>
-            {config.auth?.configured === false && <Note warning>{t('serviceUnavailableDetail')}</Note>}
-            <Button icon="arrow-forward" onPress={sendCode} disabled={pending || !accepted || config.auth?.configured === false} busy={service.busy === 'sendCode'}>{t('sendCode')}</Button>
+            </View>}
+            {service.loading && <View style={S.row}><ActivityIndicator color={C.green}/><Body muted>{t('connecting')}</Body></View>}
+            {unavailable && <Note warning>{t(!service.apiReady ? 'monitoringApiMissing' : !config ? 'offline' : 'monitoringOtpMissing')}</Note>}
+            {validation ? <Text accessibilityRole="alert" style={S.error}>{validation}</Text> : null}
+            {failureText ? <Text accessibilityRole="alert" style={S.error}>{failureText}</Text> : null}
+            <Button icon="arrow-forward" onPress={sendCode} disabled={pending || service.loading || !authConfigured || !accepted || !phoneNumber(phone) || (register && !formName.trim())} busy={service.busy === 'sendCode'}>{t('sendCode')}</Button>
+            {unavailable && service.apiReady && <Button secondary icon="refresh-outline" onPress={service.refresh} disabled={pending} busy={service.busy === 'refresh'}>{t('retry')}</Button>}
+            <View style={[S.row, { justifyContent: 'center', flexWrap: 'wrap', gap: 4 }]}><Body muted>{t(register ? 'alreadyAccount' : 'newAccount')}</Body><TextButton disabled={pending} onPress={() => changeAuthMode(register ? 'login' : 'register')}>{t(register ? 'loginTab' : 'registerTab')}</TextButton></View>
           </>}
-        {validation ? <Text accessibilityRole="alert" style={S.error}>{validation}</Text> : null}
-        {failureText ? <Text accessibilityRole="alert" style={S.error}>{failureText}</Text> : null}
-        <View style={S.line} /><Language value={language} onChange={languageChange} />
-      </Card>
+          <View style={S.line}/><Text style={[S.label, { fontSize: 13 }]}>{t('interfaceLanguage')}</Text><Language value={language} onChange={languageChange}/>
+        </Card>
+        {!desktop && !challenge && plan && <View style={ui.planSummary}><Glyph name="gift-outline"/><View style={{ flex: 1, gap: 2 }}><Text style={S.label}>{t('freeTrial', { days: plan.trialDays })}</Text><Body muted>{t('perMonth', { price })}</Body></View></View>}
+        <View style={[S.row, { justifyContent: 'center', paddingHorizontal: 8 }]}><Glyph name="lock-closed-outline" size={16}/><Body muted style={{ flex: 1, fontSize: 12 }}>{t('noBankLogin')}</Body></View>
+        {config?.support?.url && <TextButton onPress={() => openUrl(config.support.url)}>{t('contactSupport')}</TextButton>}
+      </View>
     </View>;
+  }
+
+  function profileSetupScreen() {
+    return <View style={ui.profileSetup}><Card style={{ width: '100%', gap: 16 }}>
+      <View style={ui.authIcon}><Glyph name="person-outline" size={28}/></View>
+      <Text style={ui.formTitle}>{t('profileSetupTitle')}</Text><Body muted>{t('profileSetupDetail')}</Body>
+      <View style={ui.planSummary}><Glyph name="checkmark-circle-outline"/><View style={{ flex: 1 }}><Text style={S.label}>{account.profile.phone}</Text><Body muted>{t('phoneVerified')}</Body></View></View>
+      <Field label={t('name')} value={formName} onChangeText={setFormName} autoComplete="name" maxLength={60} placeholder={t('namePlaceholder')} editable={!pending}/>
+      {failureText ? <Text accessibilityRole="alert" style={S.error}>{failureText}</Text> : null}
+      <Button disabled={pending || !formName.trim()} busy={pending} icon="arrow-forward" onPress={async () => { await service.saveProfile(formName.trim()); }}>{t('continue')}</Button>
+      <TextButton disabled={pending} onPress={() => setSheet('signOut')}>{t('signOut')}</TextButton>
+    </Card></View>;
   }
 
   function onboardingScreen() {
@@ -424,8 +511,8 @@ function Gebi() {
               try { await requestAlertPermission(); await service.refreshPermissions(); } catch (failure) { showError(failure); }
             }}>Allow Gebi alerts</Button>
           </>}</>}
-        {lesson === 3 && <><Badge>{t('optional')}</Badge><Body>{t('overlayDetail')}</Body>
-          {captureAvailable ? <><Check value={overlayConsent} onChange={setOverlayConsent}>{t('overlayConsent')}</Check>
+        {lesson === 3 && <><Badge>{t('recommended')}</Badge><Body>{t('overlayDetail')}</Body>
+          {captureAvailable ? <><Badge warn={!service.capture.overlayGranted}>{t(service.capture.overlayGranted ? 'overlayGranted' : 'overlayNotGranted')}</Badge><Check value={overlayConsent} onChange={setOverlayConsent}>{t('overlayConsent')}</Check>
             <Button disabled={!overlayConsent} icon="layers-outline" onPress={() => permission('overlay')}>{t('openOverlay')}</Button>
             <TextButton onPress={service.refreshPermissions}>{t('refreshPermissions')}</TextButton>
             <Toggle title={t('floatingAlerts')} value={settings.overlay} disabled={pending || !service.capture.overlayGranted} onChange={(overlay) => service.saveSettings({ overlay })} />
@@ -433,7 +520,9 @@ function Gebi() {
         {lesson === 4 && <><Body>{t('readyDetail')}</Body><Note icon="shield-checkmark-outline">{t('lessonPrivacy')}</Note>
           <Badge warn={!monitoringReady}>{t(monitoringReady ? 'ready' : 'actionNeeded')}</Badge>
           {!captureAvailable && <Body muted>{t('browserLimit')}</Body>}
-          {configuredCount === 0 && <Body muted>{t('noBanks')}</Body>}</>}
+          {configuredCount === 0 && <Body muted>{t('noBanks')}</Body>}
+          {announcementIssues.slice(0, 2).filter((key) => key !== 'browserLimit').map((key) => <Note key={key} warning>{t(key)}</Note>)}
+          {captureAvailable && <Button secondary icon="volume-high-outline" onPress={playVoiceTest}>{t('testVoice')}</Button>}</>}
         <View style={[S.row, { marginTop: 10 }]}>
           {lesson > 0 && <Button secondary onPress={() => setLesson(lesson - 1)} disabled={pending} icon="arrow-back">{t('back')}</Button>}
           <View style={{ flex: 1 }}><Button onPress={nextLesson} busy={pending} icon="arrow-forward">{t(lesson === 4 ? 'finishSetup' : 'continue')}</Button></View>
@@ -449,7 +538,7 @@ function Gebi() {
       <View style={[ui.statusBar, monitoringReady ? { backgroundColor: C.mint } : { backgroundColor: C.warnBg }]}>
         <Glyph name={monitoringReady ? 'radio-outline' : 'information-circle-outline'} color={monitoringReady ? C.green : C.warn} />
         <View style={{ flex: 1, gap: 3 }}><Text style={[S.label, { color: monitoringReady ? C.green : C.warn }]}>{t(monitoringReady ? 'listening' : settings.enabled === false ? 'paused' : 'actionNeeded')}</Text>
-          <Body muted>{!captureAvailable ? t('browserLimit') : !subscription.accessAllowed ? t('trialEnded') : service.captureIssue ? 'Your bank-message setup needs an update. Open settings for help.' : ''}</Body></View>
+          <Body muted>{announcementIssues.length ? t(announcementIssues[0]) : t('voiceDetail')}</Body></View>
         <TextButton onPress={() => setSheet('permissions')}>{t('setup')}</TextButton>
       </View>
       {captureAvailable && <Note>{t('dailyRefresh')}{service.capture.configExpiresAt ? ' ' + t('monitoringUntil', { date: new Date(service.capture.configExpiresAt).toLocaleString() }) : ''}</Note>}
@@ -462,6 +551,22 @@ function Gebi() {
         </Text>
         <View style={S.between}><Badge white>{today.count} {t('messages')}</Badge><Text style={{ color: '#B8D8C9', fontSize: 12 }}>Africa/Addis_Ababa</Text></View>
       </View>
+      <View style={ui.quickActions}>{[
+          { key: 'setup', icon: 'notifications-outline', action: () => setSheet('permissions') },
+          { key: 'banks', icon: 'business-outline', action: () => setTab('banks') },
+          { key: 'testVoice', icon: 'volume-high-outline', action: playVoiceTest, disabled: !captureAvailable },
+        ].map((item) => <Pressable key={item.key} accessibilityRole="button" accessibilityState={{ disabled: !!item.disabled || pending }} disabled={item.disabled || pending} onPress={item.action}
+          style={({ pressed }) => [ui.quickAction, (item.disabled || pending || pressed) && { opacity: .55 }]}>
+          <View style={ui.rowIcon}><Glyph name={item.icon}/></View><Text style={[S.label, { fontSize: 12, textAlign: 'center' }]}>{t(item.key)}</Text></Pressable>)}</View>
+      <Card style={{ gap: 4 }}>
+        <Toggle title={t('monitoringSwitch')} detail={t('monitoringSwitchDetail')} icon="radio-outline" value={settings.enabled !== false} disabled={pending || !captureAvailable} onChange={(enabled) => service.saveSettings({ enabled })}/>
+        <View style={S.line}/>
+        <Toggle title={t('voice')} detail={t('voiceDetail')} icon="volume-high-outline" value={settings.voice} disabled={pending || !captureAvailable} onChange={(voice) => service.saveSettings({ voice })}/>
+      </Card>
+      {subscription.status === 'expired' && <Card style={{ borderColor: '#E5AF58' }}>
+        <Heading small>{t('renewalRequired')}</Heading><Body>{t('renewalRequiredDetail', { price })}</Body>
+        {canPurchase ? <Button icon="wallet-outline" onPress={openBilling}>{t('renew')}</Button> : <Note warning>{t('billingUnavailable')}</Note>}
+      </Card>}
       <Pressable accessibilityRole="button" onPress={openBilling} style={[ui.subscriptionCard, !subscription.accessAllowed && { borderColor: '#E5AF58' }]}>
         <Glyph name={subscription.accessAllowed ? 'gift-outline' : 'time-outline'} /><View style={{ flex: 1, gap: 5 }}>
           <Text style={S.label}>{trialCaption}</Text><Body muted>{price} / {plan?.interval || 'month'}</Body></View><Glyph name="chevron-forward" size={18} />
@@ -532,8 +637,8 @@ function Gebi() {
         <LinkRow icon="person-outline" title={t('account')} detail={account.profile.name + ' · ' + account.profile.phone} onPress={() => { setFormName(account.profile.name); setSheet('profile'); }} />
         <View style={S.line} /><LinkRow icon="gift-outline" title={t('subscription')} detail={trialCaption} onPress={openBilling} />
         <View style={S.line} /><LinkRow icon="notifications-outline" title={t('permissions')} detail={t('permissionsDetail')} onPress={() => setSheet('permissions')} />
-        <Toggle title={t(settings.enabled === false ? 'resume' : 'pause')} value={settings.enabled === false} icon="pause-circle-outline" disabled={pending}
-          onChange={(paused) => service.saveSettings({ enabled: !paused })} />
+        <Toggle title={t('monitoringSwitch')} detail={t('monitoringSwitchDetail')} value={settings.enabled !== false} icon="radio-outline" disabled={pending || !captureAvailable}
+          onChange={(enabled) => service.saveSettings({ enabled })}/>
       </Card>
       <Card>
         <LinkRow icon="help-circle-outline" title={t('help')} onPress={() => setSheet('help')} />
@@ -558,13 +663,14 @@ function Gebi() {
 
   return <SafeAreaView style={S.screen}><StatusBar barStyle="dark-content" backgroundColor={C.paper} />
     <View style={ui.header}><Logo />{account ? <Pressable accessibilityRole="button" accessibilityLabel={t('subscription')} onPress={openBilling} style={ui.planPill}>
-      <Glyph name={subscription.accessAllowed ? 'sparkles-outline' : 'time-outline'} size={16} /><Text style={{ color: C.green, fontWeight: '700', fontSize: 12 }}>{subscription.status === 'trial' ? t('freeTrial', { days: plan?.trialDays || 0 }) : t('subscription')}</Text>
-    </Pressable> : <Text style={[S.muted, { fontSize: 12 }]}>Made for everyday business</Text>}</View>
-    {!account ? <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={ui.publicScroll}>{authScreen()}</ScrollView>
+      <Glyph name={subscription.accessAllowed ? 'sparkles-outline' : 'time-outline'} size={16} /><Text style={{ color: C.green, fontWeight: '700', fontSize: 12 }}>{subscription.status === 'trial' ? t('trialLeft', { days: subscription.daysLeft }) : t('subscription')}</Text>
+    </Pressable> : <Text style={[S.muted, { fontSize: 12 }]}>{t('secureAccess')}</Text>}</View>
+    {!account ? <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}><ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={[ui.publicScroll, !desktop && { padding: 16, paddingVertical: 22 }]}>{authScreen()}</ScrollView></KeyboardAvoidingView>
+      : profileRequired ? <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}><ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ flexGrow: 1, padding: 20 }}>{profileSetupScreen()}</ScrollView></KeyboardAvoidingView>
       : onboarding ? <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 22 }}>{onboardingScreen()}</ScrollView>
       : <View style={{ flex: 1, flexDirection: desktop ? 'row' : 'column' }}>
         {desktop && nav}
-        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={[ui.mainScroll, { maxWidth: 1030 }]}>
+        <ScrollView key={tab} keyboardShouldPersistTaps="handled" contentContainerStyle={[ui.mainScroll, { maxWidth: 1030 }, !desktop && { padding: 16 }]}>
           {guide >= 0 && <View style={ui.coach}>
             <View style={S.row}><Glyph name="bulb-outline" color={C.warn} /><Text style={[S.label, { flex: 1 }]}>{t('highlight')}</Text><Text>{guide + 1}/4</Text></View>
             <Body>{t(['coachHome', 'coachHistory', 'coachBanks', 'coachSettings'][guide])}</Body>
@@ -591,8 +697,9 @@ function Gebi() {
       </>}
       {sheet === 'billing' && <>
         <Badge warn={!subscription.accessAllowed}>{trialCaption}</Badge><Text style={{ fontSize: 38, fontWeight: '800', color: C.green }}>{price}<Text style={{ fontSize: 16 }}> / {plan?.interval || 'month'}</Text></Text>
-        <Body>{t('freeTrial', { days: plan?.trialDays || 0 })}</Body><Body muted>{t('trialInfo')}</Body><Note>{t('noAutoCharge')}</Note>
-        {config?.billing?.configured && config?.messageDetection?.configured && (account?.selectedBankIds || []).some((id) => config.banks.some((bank) => bank.id === id && bank.enabled && bank.configured)) ? <>
+        {subscription.status === 'expired' ? <Note warning>{t('renewalRequiredDetail', { price })}</Note> : <Body>{t('freeTrial', { days: plan?.trialDays || 0 })}</Body>}
+        <Body muted>{t('trialInfo')}</Body><Note>{t('noAutoCharge')}</Note>
+        {canPurchase ? <>
           <Button icon="wallet-outline" busy={service.busy === 'checkout'} disabled={pending} onPress={startCheckout}>{t('pay', { price })}</Button>
           {checkout?.status === 'pending' && <><Button secondary icon="open-outline" onPress={() => openUrl(checkout.checkoutUrl)}>{t('continuePayment')}</Button>
             <Button secondary icon="refresh-outline" busy={service.busy === 'verifyPayment'} disabled={pending} onPress={() => checkPayment(checkout.id)}>{t('verifyPayment')}</Button></>}
@@ -641,7 +748,28 @@ const ui = StyleSheet.create({
   logo: { width: 41, height: 41, backgroundColor: C.green, borderRadius: 13, alignItems: 'center', justifyContent: 'center' },
   publicScroll: { width: '100%', maxWidth: 1190, alignSelf: 'center', padding: 25, paddingVertical: 50, flexGrow: 1 },
   authLayout: { gap: 30, justifyContent: 'center', alignItems: 'center', width: '100%' },
-  authIntro: { gap: 22, maxWidth: 510, width: '100%' },
+  authIntro: { flex: 1, gap: 18, maxWidth: 520, width: '100%' },
+  authForm: { width: '100%', maxWidth: 520, gap: 14, alignSelf: 'center' },
+  authCard: { width: '100%', padding: 28, gap: 16 },
+  authTabs: { flexDirection: 'row', padding: 4, gap: 4, backgroundColor: '#EDF3F0', borderRadius: 14 },
+  authTab: { flex: 1, minHeight: 44, borderRadius: 11, alignItems: 'center', justifyContent: 'center', padding: 6 },
+  authTabActive: { backgroundColor: C.white, borderWidth: 1, borderColor: '#D1E5D9' },
+  formTitle: { fontSize: 28, lineHeight: 35, color: C.dark, fontWeight: '800', letterSpacing: -.7 },
+  authIcon: { width: 56, height: 56, backgroundColor: C.mint, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
+  focusedInput: { borderColor: C.green, backgroundColor: '#F8FDF9' },
+  codeInput: { fontSize: 30, textAlign: 'center', letterSpacing: 7, fontWeight: '700', minHeight: 67 },
+  brandFeature: { backgroundColor: C.dark, borderRadius: 25, padding: 25, gap: 16 },
+  brandOrb: { width: 60, height: 60, borderRadius: 20, backgroundColor: '#237D65', alignItems: 'center', justifyContent: 'center' },
+  brandKicker: { fontSize: 12, letterSpacing: 1.3, color: '#B4EBD0', fontWeight: '700' },
+  brandTitle: { color: C.white, fontSize: 40, lineHeight: 46, fontWeight: '800', letterSpacing: -1.4 },
+  waveform: { flexDirection: 'row', gap: 5, alignItems: 'center', height: 43 },
+  mobileBrand: { flexDirection: 'row', alignItems: 'center', gap: 13, backgroundColor: C.dark, borderRadius: 21, padding: 17 },
+  mobileBrandTitle: { fontSize: 20, lineHeight: 26, color: C.white, fontWeight: '800' },
+  mobileBrandText: { color: '#C1E9D5', fontSize: 12, lineHeight: 18 },
+  planSummary: { flexDirection: 'row', gap: 11, alignItems: 'center', padding: 15, borderRadius: 15, backgroundColor: '#E8F5ED' },
+  profileSetup: { maxWidth: 460, width: '100%', alignSelf: 'center', flex: 1, justifyContent: 'center' },
+  quickActions: { flexDirection: 'row', gap: 8 },
+  quickAction: { flex: 1, minHeight: 98, backgroundColor: C.white, borderColor: C.line, borderWidth: 1, borderRadius: 17, padding: 9, alignItems: 'center', justifyContent: 'center', gap: 7 },
   authTitle: { fontSize: 58, lineHeight: 65, fontWeight: '800', color: C.dark, letterSpacing: -2.4 },
   authIllustration: { flexDirection: 'row', alignItems: 'center', gap: 22, padding: 23, backgroundColor: C.white, borderWidth: 1, borderColor: '#D5E6DD', borderRadius: 24, maxWidth: 370, transform: [{ rotate: '-2deg' }], marginVertical: 12 },
   soundMark: { width: 80, height: 80, borderRadius: 24, backgroundColor: C.green, justifyContent: 'center', alignItems: 'center' },

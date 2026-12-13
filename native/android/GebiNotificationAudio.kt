@@ -40,13 +40,12 @@ internal object CaptureAudio {
   }
 
   /** Start only for real, short-lived playback. Android retains the final decision to allow the start. */
-  fun start(context: Context, id: String, overlayVisible: Boolean) {
+  fun start(context: Context, id: String) {
     val running = service
     if (running != null) { running.enqueue(id); return }
-    if (Build.VERSION.SDK_INT >= 31 && !CaptureRuntime.appForeground
-      && !(overlayVisible && CaptureOverlay.isVisible())) {
-      fallback(context, id); return
-    }
+    // Android decides whether this start is allowed. Do not reject legitimate starts in advance:
+    // e.g. a user-approved battery-optimization exemption can allow background playback.
+    // If the system denies it, a private notification offers a user-initiated playback action.
     try {
       val intent = Intent(context, GebiAnnouncementService::class.java).putExtra("eventId", id)
       if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent)
@@ -140,6 +139,7 @@ class GebiAnnouncementService : Service() {
     val audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
     val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
     if (audio.ringerMode != AudioManager.RINGER_MODE_NORMAL
+      || audio.getStreamVolume(AudioManager.STREAM_MUSIC) == 0
       || manager.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL) {
       finish(job, "muted"); return
     }

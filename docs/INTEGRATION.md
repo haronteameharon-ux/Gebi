@@ -78,7 +78,7 @@ The adapter receives `Authorization: Bearer <OTP_PROVIDER_TOKEN>`. This is **Geb
 
 Codes expire after five minutes and are single-use. The service enforces five guesses per challenge, cumulative phone failure limits across resends, a one-minute resend interval, per-phone request limits and IP throttling. Six digits follow the current minimum in [NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html). There is no constant test code in application runtime.
 
-Successful verification returns a session token, profile, settings, subscription and onboarding/bank preferences. Native tokens use SecureStore; browser tokens remain in memory and disappear on reload. Default session limits are seven days idle and thirty days absolute. [Authentication implementation](../server/index.cjs), [client storage](../src/api.js).
+Successful verification returns a session token, profile, settings, subscription and onboarding/bank preferences. Native tokens use SecureStore; browser tokens remain in memory and disappear on reload. Message-service defaults are 30 days idle and 90 days absolute; legacy limits remain seven and thirty days. Existing session expiry timestamps are preserved. [Authentication implementation](../server/index.cjs), [client storage](../src/api.js).
 
 ## 4. Customer API
 
@@ -108,7 +108,7 @@ Authenticated routes use `Authorization: Bearer <session token>`. Public configu
 
 ## 5. Bank catalog and message templates
 
-Copy [service-config.example.json](../server/service-config.example.json) to a controlled configuration file. It supplies the 15-day trial, `amountMinor: 2000` (20 ETB), monthly interval, CBE/telebirr catalog, support-link fields and a 24-hour offline lease. **`rules: []` is deliberate.** There is no production sender/template catalog in the repository. Configuration is loaded at server startup; restart the API after a validated change and let devices fetch the new signed version.
+Copy [service-config.example.json](../server/service-config.example.json) to a controlled configuration file. It supplies the 5-day trial, `amountMinor: 2000` (20 ETB), monthly interval, CBE/telebirr catalog, support-link fields and a 24-hour offline lease. **`rules: []` is deliberate.** There is no production sender/template catalog in the repository. Configuration is loaded at server startup; restart the API after a validated change and let devices fetch the new signed version.
 
 A rule defines `id`, `bankId`, `enabled`, `currency: ETB`, `packageNames`, `senderNames`, `creditTemplate`, and optional `caseSensitive`. The server adds the catalog's `bankName`. A template is literal text containing exactly one `{amount}`, exactly one `{reference}`, and at most six bounded `{text}` slots. Adjacent/ambiguous slots and executable regular expressions are rejected. Current validation requires literal English incoming-credit wording and `ETB` or `birr`; non-English message grammars need explicit parser changes and fixtures. Interface/voice language choices do not establish support for every SMS language. [Server rule validation](../server/saas.cjs), [native parser](../native/android/GebiNotificationRules.kt).
 
@@ -142,3 +142,11 @@ The server obtains a telebirr token, signs `payment.preorder`, and creates a hos
 Use a directly distributed APK for this integration. Google Play's digital subscription rules need a separate supported billing design; setting the server channel to `play` disables direct checkout and does not implement Play Billing. [Google Play Payments policy](https://support.google.com/googleplay/android-developer/answer/9858738?hl=en).
 
 Run the live-provider and physical-device acceptance in [RELEASE.md](RELEASE.md) before customer use. Mock tests and configuration checks do not prove merchant approval, SMS delivery or audible Android playback.
+
+
+## Android announcement acceptance (payment-announcement fix)
+- Use the installed native APK, not the browser or Expo Go. Sign in through a provisioned HTTPS API and select a bank with reviewed rules. A real SMS adapter and the matching entitlement public/private key pair are required; never commit secrets.
+- Android 30+ structured messaging notifications are matched using the newest current message sender and text. Historic messages, attachments, missing sender and stale timestamps are ignored. Older devices use the standard notification title and text. Exact signed source and template validation and duplicate-reference suppression remain mandatory.
+- In Settings, enable voice, grant notification access and Gebi alerts, choose an installed offline voice, and check media volume and Do Not Disturb. Enable the optional floating alert for better background playback on recent Android versions. The app does not override silent mode or system restrictions.
+- Receive an authorized small real incoming payment on the phone. Confirm one detected record, the correct amount and bank, and audible speech. Repeat with Gebi foregrounded, backgrounded, screen locked and with multiple distinct incoming transactions. Confirm duplicate notifications are not re-announced and outgoing transfers, OTPs, reversals, and promotions are ignored. If Android denies automatic playback, tap **Read aloud** on the private Gebi notification. Confirm the fallback speaks only a still-authorized stored detection.
+- The above are physical-device acceptance checks; successful compilation is not evidence that a real transfer has been recognized or announced. Do not call a debug-signed preview a production release.
