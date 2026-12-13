@@ -142,3 +142,11 @@ The server obtains a telebirr token, signs `payment.preorder`, and creates a hos
 Use a directly distributed APK for this integration. Google Play's digital subscription rules need a separate supported billing design; setting the server channel to `play` disables direct checkout and does not implement Play Billing. [Google Play Payments policy](https://support.google.com/googleplay/android-developer/answer/9858738?hl=en).
 
 Run the live-provider and physical-device acceptance in [RELEASE.md](RELEASE.md) before customer use. Mock tests and configuration checks do not prove merchant approval, SMS delivery or audible Android playback.
+
+
+## Android announcement acceptance (payment-announcement fix)
+- Use the installed native APK, not the browser or Expo Go. Sign in through a provisioned HTTPS API and select a bank with reviewed rules. A real SMS adapter and the matching entitlement public/private key pair are required; never commit secrets.
+- Android 30+ structured messaging notifications are matched using the newest current message sender and text. Historic messages, attachments, missing sender and stale timestamps are ignored. Older devices use the standard notification title and text. Exact signed source and template validation and duplicate-reference suppression remain mandatory.
+- In Settings, enable voice, grant notification access and Gebi alerts, choose an installed offline voice, and check media volume and Do Not Disturb. Enable the optional floating alert for better background playback on recent Android versions. The app does not override silent mode or system restrictions.
+- Receive an authorized small real incoming payment on the phone. Confirm one detected record, the correct amount and bank, and audible speech. Repeat with Gebi foregrounded, backgrounded, screen locked and with multiple distinct incoming transactions. Confirm duplicate notifications are not re-announced and outgoing transfers, OTPs, reversals, and promotions are ignored. If Android denies automatic playback, tap **Read aloud** on the private Gebi notification. Confirm the fallback speaks only a still-authorized stored detection.
+- The above are physical-device acceptance checks; successful compilation is not evidence that a real transfer has been recognized or announced. Do not call a debug-signed preview a production release.

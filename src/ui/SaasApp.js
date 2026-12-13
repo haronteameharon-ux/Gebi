@@ -15,7 +15,7 @@ import {
 } from '../messageCapture';
 import { announce, testVoice, stopVoice, getVoiceState } from '../voice';
 const { phoneNumber, formatMoney } = require('../domain.cjs');
-const { historyView, subscriptionView, receiptCsv } = require('./saas-model.cjs');
+const { historyView, subscriptionView, receiptCsv, announcementReadiness } = require('./saas-model.cjs');
 
 const Glyph = ({ name, size = 22, color = C.green }) => <Ionicons name={name} size={size} color={color} />;
 const Body = ({ children, muted = false, style }) => <Text style={[muted ? S.muted : S.body, style]}>{children}</Text>;
@@ -191,6 +191,7 @@ function Gebi() {
   }), [service.receipts, historyDays, historyBank, historySearch, Math.floor(now / 60_000)]);
   const monitoringReady = captureAvailable && service.capture.active && subscription.accessAllowed && settings.enabled !== false;
   const configuredCount = (config?.banks || []).filter((bank) => bank.enabled && bank.configured).length;
+  const announcementIssues = announcementReadiness({ native: captureAvailable, config, capture: service.capture, settings, subscription });
   const navigation = [
     { id: 'home', icon: 'grid-outline' }, { id: 'history', icon: 'receipt-outline' },
     { id: 'banks', icon: 'business-outline' }, { id: 'settings', icon: 'settings-outline' },
@@ -312,7 +313,7 @@ function Gebi() {
   }
   function renderPermissionCards() {
     return <View style={{ gap: 16 }}>
-      {!captureAvailable && <Note>{t('browserLimit')}</Note>}
+      {announcementIssues.map((key) => <Note key={key} warning>{t(key)}</Note>)}
       {captureAvailable && <Note>{t('dailyRefresh')}{service.capture.configExpiresAt ? ' ' + t('monitoringUntil', { date: new Date(service.capture.configExpiresAt).toLocaleString() }) : ''}</Note>}
       <Card>
         <View style={S.between}><Heading small>{t('enableAccess')}</Heading><Glyph name={service.capture.notificationAccess ? 'checkmark-circle' : 'notifications-outline'} /></View>
@@ -365,7 +366,7 @@ function Gebi() {
       <Card style={[{ width: '100%', maxWidth: 440, padding: desktop ? 30 : 22 }, desktop && { alignSelf: 'flex-start' }]}>
         {service.loading ? <View style={S.empty}><ActivityIndicator color={C.green} size="large" /><Body>{t('busy')}</Body></View>
           : !service.apiReady || !config ? <><Glyph name="cloud-offline-outline" size={36} /><Heading small>{t('serviceUnavailable')}</Heading>
-            <Body muted>{t('serviceUnavailableDetail')}</Body><Button onPress={service.refresh} busy={pending} icon="refresh-outline">{t('retry')}</Button></>
+            <Body muted>{t(service.apiReady ? 'offline' : 'monitoringApiMissing')}</Body><Button onPress={service.refresh} busy={pending} icon="refresh-outline">{t('retry')}</Button></>
           : challenge ? <>
             <View style={ui.rowIcon}><Glyph name="chatbubble-ellipses-outline" size={25} /></View>
             <Heading small>{t('checkPhone')}</Heading>
@@ -389,7 +390,8 @@ function Gebi() {
               {config.support?.termsUrl && <TextButton onPress={() => openUrl(config.support.termsUrl)}>{t('terms')}</TextButton>}
               {config.support?.privacyUrl && <TextButton onPress={() => openUrl(config.support.privacyUrl)}>{t('privacy')}</TextButton>}
             </View>
-            {config.auth?.configured === false && <Note warning>{t('serviceUnavailableDetail')}</Note>}
+            {config.auth?.configured === false && <Note warning>{t('monitoringOtpMissing')}</Note>}
+            {config.messageDetection?.configured === false && <Note warning>{t('monitoringServiceMissing')}</Note>}
             <Button icon="arrow-forward" onPress={sendCode} disabled={pending || !accepted || config.auth?.configured === false} busy={service.busy === 'sendCode'}>{t('sendCode')}</Button>
           </>}
         {validation ? <Text accessibilityRole="alert" style={S.error}>{validation}</Text> : null}
@@ -449,7 +451,7 @@ function Gebi() {
       <View style={[ui.statusBar, monitoringReady ? { backgroundColor: C.mint } : { backgroundColor: C.warnBg }]}>
         <Glyph name={monitoringReady ? 'radio-outline' : 'information-circle-outline'} color={monitoringReady ? C.green : C.warn} />
         <View style={{ flex: 1, gap: 3 }}><Text style={[S.label, { color: monitoringReady ? C.green : C.warn }]}>{t(monitoringReady ? 'listening' : settings.enabled === false ? 'paused' : 'actionNeeded')}</Text>
-          <Body muted>{!captureAvailable ? t('browserLimit') : !subscription.accessAllowed ? t('trialEnded') : service.captureIssue ? 'Your bank-message setup needs an update. Open settings for help.' : ''}</Body></View>
+          <Body muted>{announcementIssues.length ? t(announcementIssues[0]) : t('voiceDetail')}</Body></View>
         <TextButton onPress={() => setSheet('permissions')}>{t('setup')}</TextButton>
       </View>
       {captureAvailable && <Note>{t('dailyRefresh')}{service.capture.configExpiresAt ? ' ' + t('monitoringUntil', { date: new Date(service.capture.configExpiresAt).toLocaleString() }) : ''}</Note>}

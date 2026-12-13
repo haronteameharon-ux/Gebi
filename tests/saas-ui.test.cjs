@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { historyView, subscriptionView, receiptCsv, localDay } = require('../src/ui/saas-model.cjs');
+const { historyView, subscriptionView, receiptCsv, localDay, announcementReadiness } = require('../src/ui/saas-model.cjs');
 
 const now = Date.parse('2026-12-12T22:00:00Z');
 const receipt = (extra = {}) => ({ id: 'receipt-1', bank: 'cbe', bankName: 'CBE', reference: 'ref-1',
@@ -61,4 +61,21 @@ test('CSV exports only detections, escapes quotes and neutralizes spreadsheet fo
   assert.ok(csv.includes('"20.50"'));
   assert.ok(csv.includes('Detected from message'));
   assert.ok(!csv.includes('excluded-sample'));
+});
+
+
+test('announcement diagnostics identify real blockers rather than simulating payment readiness', () => {
+  assert.deepEqual(announcementReadiness({ native: false }), ['browserLimit']);
+  assert.deepEqual(announcementReadiness({ native: true }), ['trialEnded']);
+  const ready = { native: true, config: { messageDetection: { configured: true } },
+    subscription: { accessAllowed: true }, settings: { enabled: true, voice: true, overlay: true },
+    capture: { configured: true, activeRules: 1, notificationAccess: true, listenerConnected: true,
+      overlayGranted: true, alertPermission: true, alertChannelEnabled: true, voiceState: 'spoken' } };
+  assert.deepEqual(announcementReadiness(ready), []);
+  assert.ok(announcementReadiness({ ...ready, config: {} }).includes('monitoringServiceMissing'));
+  assert.ok(announcementReadiness({ ...ready, capture: { ...ready.capture, activeRules: 0 } }).includes('monitoringBankMissing'));
+  assert.ok(announcementReadiness({ ...ready, capture: { ...ready.capture, notificationAccess: false } }).includes('monitoringPermissionMissing'));
+  assert.ok(announcementReadiness({ ...ready, settings: { ...ready.settings, voice: false } }).includes('monitoringVoiceOff'));
+  assert.ok(announcementReadiness({ ...ready, capture: { ...ready.capture, voiceState: 'voice_unavailable' } }).includes('voiceMissing'));
+  assert.ok(announcementReadiness({ ...ready, capture: { ...ready.capture, voiceState: 'tap_to_announce' } }).includes('monitoringTap'));
 });

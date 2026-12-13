@@ -57,4 +57,24 @@ function receiptCsv(rows) {
   ])].map((row) => row.map(field).join(',')).join('\r\n');
 }
 
-module.exports = { validReceipt, localDay, historyView, subscriptionView, receiptCsv };
+// Distinguish real detection readiness from audible announcements; no demo data.
+function announcementReadiness({ native = false, config, capture = {}, settings = {}, subscription = {} } = {}) {
+  if (!native) return ['browserLimit'];
+  if (!subscription.accessAllowed) return ['trialEnded'];
+  const issues = [];
+  if (!config?.messageDetection?.configured) issues.push('monitoringServiceMissing');
+  else if (!capture.configured) issues.push('monitoringAuthorizationMissing');
+  else if (!capture.activeRules) issues.push('monitoringBankMissing');
+  if (!capture.notificationAccess) issues.push('monitoringPermissionMissing');
+  else if (!capture.listenerConnected) issues.push('monitoringListenerMissing');
+  if (settings.enabled === false) issues.push('paused');
+  if (settings.voice === false) issues.push('monitoringVoiceOff');
+  if (capture.voiceState === 'voice_unavailable') issues.push('voiceMissing');
+  if (capture.voiceState === 'muted') issues.push('monitoringMuted');
+  if (capture.voiceState === 'tap_to_announce') issues.push('monitoringTap');
+  if (!capture.alertPermission || !capture.alertChannelEnabled) issues.push('monitoringAlertsMissing');
+  if (!settings.overlay || !capture.overlayGranted) issues.push('monitoringOverlayHint');
+  return issues;
+}
+
+module.exports = { validReceipt, localDay, historyView, subscriptionView, receiptCsv, announcementReadiness };
